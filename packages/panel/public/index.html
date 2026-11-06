@@ -1,0 +1,699 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>忆枢 · 管理面板</title>
+<style>
+  :root {
+    --bg:#0c0e12; --bg2:#0e1015; --card:#15181f; --card2:#191d26; --line:#232833; --line2:#2e3444;
+    --fg:#e8eaf0; --mut:#8b93a5; --acc:#5b8def; --acc2:#7aa5ff;
+    --ok:#3fb97f; --warn:#e0a63f; --bad:#e05c4f; --ctrl:#a678f0;
+    --shadow:0 6px 24px rgba(0,0,0,.35);
+  }
+  * { box-sizing:border-box; }
+  html { scrollbar-color:#2e3444 transparent; }
+  body { margin:0; font:14px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; color:var(--fg); background:var(--bg); -webkit-font-smoothing:antialiased; }
+  ::selection { background:rgba(91,141,239,.35); }
+  ::-webkit-scrollbar { width:9px; height:9px; } ::-webkit-scrollbar-thumb { background:#2a303d; border-radius:99px; border:2px solid var(--bg); }
+  button, input, select, textarea { font:inherit; }
+  button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline:2px solid rgba(91,141,239,.55); outline-offset:1px; }
+
+  /* ---------- 应用壳：左侧栏 + 内容区 ---------- */
+  header { position:fixed; inset:0 auto 0 0; width:234px; z-index:10; display:flex; flex-direction:column; align-items:stretch; gap:16px;
+    padding:22px 16px 18px; background:linear-gradient(180deg,#12151d 0%, var(--bg2) 100%); border-right:1px solid var(--line); overflow-y:auto; }
+  header h1 { font-size:18px; margin:0; letter-spacing:.02em; background:linear-gradient(90deg,#fff,#a9c2f5); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  header .sub { color:var(--mut); font-size:11.5px; line-height:1.55; margin-top:6px; }
+  nav { display:flex; flex-direction:column; gap:3px; margin:4px 0 0; }
+  nav button { border:1px solid transparent; background:transparent; color:var(--mut); padding:8px 12px; border-radius:9px; cursor:pointer; font-size:13.5px; text-align:left; transition:all .15s; }
+  nav button:hover { color:var(--fg); background:#171b24; }
+  nav button.on { background:linear-gradient(90deg, rgba(91,141,239,.20), rgba(91,141,239,.05)); color:#d3e1ff; border-color:rgba(91,141,239,.38); }
+  main { margin-left:234px; max-width:1220px; padding:26px 30px 70px; }
+  section.page { display:none; animation:fadein .18s ease; } section.page.on { display:block; }
+  @keyframes fadein { from { opacity:0; transform:translateY(4px); } to { opacity:1; transform:none; } }
+  @media (max-width:920px) {
+    header { position:sticky; inset:auto; width:auto; flex-direction:row; align-items:center; flex-wrap:wrap; padding:12px 16px; }
+    header .sub { display:none; }
+    nav { flex-direction:row; flex-wrap:nowrap; overflow-x:auto; margin:0; }
+    nav button { white-space:nowrap; }
+    main { margin-left:0; padding:18px 14px 50px; }
+  }
+
+  /* ---------- 卡片与栅格 ---------- */
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; }
+  .card { background:linear-gradient(180deg, var(--card2), var(--card)); border:1px solid var(--line); border-radius:13px; padding:15px 17px; box-shadow:var(--shadow); }
+  .card h3 { margin:0 0 9px; font-size:12.5px; color:var(--mut); font-weight:600; letter-spacing:.04em; }
+  .big { font-size:27px; font-weight:700; font-variant-numeric:tabular-nums; letter-spacing:-.01em; }
+
+  /* ---------- 表格 ---------- */
+  table { width:100%; border-collapse:separate; border-spacing:0; background:var(--card); border:1px solid var(--line); border-radius:13px; overflow:hidden; box-shadow:var(--shadow); }
+  th, td { text-align:left; padding:9px 12px; border-bottom:1px solid var(--line); vertical-align:top; font-size:13px; }
+  th { background:#12151c; color:var(--mut); font-weight:600; font-size:12.5px; letter-spacing:.03em; }
+  tbody tr, tr { transition:background .12s; }
+  tr:hover td { background:rgba(91,141,239,.05); }
+  tr:last-child td { border-bottom:none; }
+
+  /* ---------- 徽章与标签 ---------- */
+  .badge { display:inline-block; padding:1px 9px; border-radius:99px; font-size:12px; border:1px solid var(--line2); background:#1a1e27; color:#c6cbd6; white-space:nowrap; }
+  .badge.ok { color:#7fd6a8; border-color:rgba(63,185,127,.45); background:rgba(63,185,127,.12); }
+  .badge.bad { color:#ff9d94; border-color:rgba(224,92,79,.45); background:rgba(224,92,79,.12); }
+  .badge.warn { color:#f2cd7e; border-color:rgba(224,166,63,.45); background:rgba(224,166,63,.12); }
+  .badge.ctrl { color:#cda9ff; border-color:rgba(166,120,240,.45); background:rgba(166,120,240,.13); }
+  .chips { display:flex; gap:5px; flex-wrap:wrap; }
+  .chip { font-size:11.5px; background:#1c2029; border:1px solid var(--line); color:#b9bfcc; border-radius:7px; padding:1px 8px; }
+
+  /* ---------- 按钮与表单 ---------- */
+  button.act { border:1px solid var(--line2); background:#1a1e27; color:var(--fg); border-radius:8px; padding:5px 12px; cursor:pointer; font-size:12.5px; transition:all .15s; }
+  button.act:hover { border-color:var(--acc); color:var(--acc2); background:rgba(91,141,239,.08); }
+  button.primary { background:linear-gradient(180deg, #6a97f2, #4a7de0); color:#fff; border-color:#4a7de0; box-shadow:0 3px 12px rgba(91,141,239,.35); }
+  button.primary:hover { color:#fff; filter:brightness(1.08); }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  input[type=text], input[type=number], input[type=password], select, textarea { border:1px solid var(--line2); border-radius:8px; padding:6px 10px; font-size:13px; background:#10131a; color:var(--fg); }
+  input[type=text]:focus, input[type=number]:focus, select:focus, textarea:focus { border-color:var(--acc); }
+  textarea { width:100%; min-height:90px; font-family:ui-monospace, Menlo, Consolas, monospace; font-size:12.5px; }
+  .switch { position:relative; width:41px; height:23px; appearance:none; -webkit-appearance:none; background:#2a2f3c; border:1px solid var(--line2); border-radius:99px; cursor:pointer; outline:none; vertical-align:middle; transition:background .15s; flex:none; }
+  .switch::after { content:""; position:absolute; top:2px; left:2px; width:17px; height:17px; border-radius:50%; background:#aeb6c6; transition:all .15s; }
+  .switch:checked { background:var(--ok); border-color:var(--ok); }
+  .switch:checked::after { left:19px; background:#fff; }
+  .switch:disabled { opacity:.4; cursor:not-allowed; }
+
+  /* ---------- 杂项 ---------- */
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .mut { color:var(--mut); font-size:12.5px; }
+  .err { color:#ff9d94; }
+  pre { background:#0a0d13; color:#c9d6ee; border:1px solid var(--line); padding:13px; border-radius:12px; overflow:auto; font-size:12.5px; max-height:440px; }
+  .mono { font-family:ui-monospace, Menlo, Consolas, monospace; font-size:12.5px; font-variant-numeric:tabular-nums; }
+  .kv { display:grid; grid-template-columns:220px 150px 90px 1fr; gap:8px; align-items:center; padding:8px 0; border-bottom:1px dashed var(--line); }
+  .kv:last-child { border-bottom:none; }
+  dialog { border:1px solid var(--line2); border-radius:14px; max-width:660px; width:92vw; background:var(--card2); color:var(--fg); box-shadow:0 18px 50px rgba(0,0,0,.55); }
+  dialog::backdrop { background:rgba(4,6,10,.6); backdrop-filter:blur(2px); }
+  a { color:var(--acc2); }
+  hr { border:none; border-top:1px solid var(--line); margin:14px 0; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>忆枢 · 管理面板</h1>
+    <div class="sub">记忆本体与器官（插件）的本机管理台 · 只绑定 127.0.0.1 · 受控级默认掩码，绝密永不入库、永不显示</div>
+  </div>
+  <nav id="nav">
+    <button data-page="overview" class="on">总览</button>
+    <button data-page="browse">记忆浏览</button>
+    <button data-page="config">参数</button>
+    <button data-page="consol">巩固中心</button>
+    <button data-page="organs">插件（器官）</button>
+    <button data-page="persona">人格</button>
+    <button data-page="state">状态</button>
+    <button data-page="drive">驱动</button>
+    <button data-page="inner">内心</button>
+    <button data-page="security">审计与安全</button>
+  </nav>
+</header>
+<main>
+  <div id="tokenbar" style="display:none;align-items:center;gap:8px;padding:10px 14px;margin:0 0 12px;border:1px solid rgba(127,127,127,.35);border-radius:10px">
+    <span>面板令牌（在数据目录的 panel.token 文件里）：</span>
+    <input id="tokeninput" type="password" placeholder="粘贴令牌" style="flex:1;min-width:180px;padding:6px 8px">
+    <button class="act" id="tokensave">保存并加载</button>
+  </div>
+  <section class="page on" id="page-overview"></section>
+  <section class="page" id="page-browse"></section>
+  <section class="page" id="page-config"></section>
+  <section class="page" id="page-consol"></section>
+  <section class="page" id="page-organs"></section>
+  <section class="page" id="page-persona"></section>
+  <section class="page" id="page-state"></section>
+  <section class="page" id="page-drive"></section>
+  <section class="page" id="page-inner"></section>
+  <section class="page" id="page-security"></section>
+</main>
+<dialog id="dlg"><div id="dlg-body"></div><div class="row" style="margin-top:10px"><button class="act" onclick="document.getElementById('dlg').close()">关闭</button></div></dialog>
+
+<script>
+'use strict';
+const $ = (s, el) => (el || document).querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let TOKEN = localStorage.getItem('yishu_panel_token') || '';
+let CUR_PAGE = 'overview';
+function needToken() { const bar = $('#tokenbar'); if (bar) bar.style.display = 'flex'; const inp = $('#tokeninput'); if (inp) inp.focus(); }
+async function api(method, path, body) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (!TOKEN) { needToken(); throw new Error('请先在上方输入面板令牌'); }
+    const r = await fetch(path, { method, headers: { 'x-yishu-token': TOKEN, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    if (r.status === 401) { localStorage.removeItem('yishu_panel_token'); TOKEN = ''; needToken(); throw new Error('令牌错误，请重新输入'); }
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) { const e = new Error(data.error || ('HTTP ' + r.status)); e.data = data; throw e; }
+    return data;
+  }
+}
+function showPage(name) {
+  CUR_PAGE = name;
+  document.querySelectorAll('section.page').forEach((s) => s.classList.toggle('on', s.id === 'page-' + name));
+  document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.page === name));
+  ({ overview: loadOverview, browse: loadBrowse, config: loadConfigPage, consol: loadConsol, organs: loadOrgans, persona: loadPersona, state: loadState, drive: loadDrive, inner: loadInner, security: loadSecurity })[name]();
+}
+$('#nav').addEventListener('click', (e) => { if (e.target.dataset.page) showPage(e.target.dataset.page); });
+$('#tokensave').addEventListener('click', () => {
+  const v = $('#tokeninput').value.trim();
+  if (!v) return;
+  TOKEN = v; localStorage.setItem('yishu_panel_token', TOKEN);
+  $('#tokenbar').style.display = 'none';
+  showPage(CUR_PAGE);
+});
+function dlg(html) { $('#dlg-body').innerHTML = html; $('#dlg').showModal(); }
+function levelBadge(l) { return l === 'controlled' ? '<span class="badge ctrl">受控</span>' : '<span class="badge">普通</span>'; }
+async function reveal(id, label) {
+  if (!confirm('解封查看「' + label + '」的受控级原文？此查看会写入审计（actor=panel）。')) return;
+  const r = await api('POST', '/api/reveal', { id });
+  if (!r.found) { dlg('<h3>未找到原文</h3><p class="mut">该条目没有 vault 原文（可能不是受控级，或原文不在加密区）。</p>'); return; }
+  const d = r.data || {};
+  const text = d.summary_original || d.object_original || JSON.stringify(d, null, 2);
+  dlg('<h3>受控级原文（已审计）</h3><pre>' + esc(text) + '</pre>' + (d.payload_original ? '<pre>' + esc(d.payload_original) + '</pre>' : '') + '<p class="mut">本次查看已记入 audit.jsonl（reveal_controlled）。</p>');
+}
+
+/* ---------- 总览 ---------- */
+async function loadOverview() {
+  const el = $('#page-overview');
+  const o = await api('GET', '/api/overview');
+  const c = o.counts;
+  el.innerHTML = `
+  <div class="grid">
+    <div class="card"><h3>情节记忆（事件）</h3><div class="big">${c.episodic_events}</div><div class="mut">情节流体积 ${(o.episodic_bytes / 1024).toFixed(1)} KB · 暂存待复议 ${c.held_buffer} 条</div></div>
+    <div class="card"><h3>语义记忆（事实）</h3><div class="big">${c.semantic_facts}</div><div class="mut">落盘 ${o.state.persisted} · 暂存 ${o.state.held} · 丢弃 ${o.state.dropped}</div></div>
+    <div class="card"><h3>社交感情（人物页）</h3><div class="big">${c.people}</div><div class="mut">好感度流水与人物档案见「记忆浏览」</div></div>
+    <div class="card"><h3>程序记忆</h3><div class="big">${c.procedural_items}</div><div class="mut">技能文件（含候选区）；晋升机制在二期</div></div>
+    <div class="card"><h3>今日秘密拦截</h3><div class="big">${o.blocked_today}</div><div class="mut">历史累计拦截 ${o.state.blocked_total} 次（只记类别与指针）</div></div>
+    <div class="card"><h3>最近巩固</h3><div style="font-size:15px;font-weight:600">${o.consolidation.last_at ? esc(o.consolidation.last_at.replace('T', ' ').slice(0, 19)) : '尚未巩固'}</div><div class="mut">模式 ${esc(o.consolidation.mode)} · 时间 ${esc(o.consolidation.schedule)} · 触发 ${esc(o.consolidation.trigger_mode)}</div></div>
+  </div>
+  <div class="card" style="margin-top:12px"><h3>双触发状态</h3>
+    <div class="row"><span>压力阈值 <b>${Math.round(o.pressure.threshold * 100)}%</b></span><span>再布防线 <b>${Math.round(o.pressure.rearm_below * 100)}%</b></span>
+    <span>未巩固事件 <b>${o.pressure.unconsolidated_events}</b> 条</span><span>情节缓冲 token 估算 <b>${o.pressure.buffer_tokens_est}</b></span>
+    <span class="badge warn">宿主占用信号未接线</span></div>
+    <div class="mut" style="margin-top:6px">占用率须由宿主（DSH）提供上下文信号，一期未接线；此处只给缓冲估算，不伪造占用率。轻巩固函数已备好，信号接通即可触发。</div>
+  </div>
+  ${o.event_queue ? `<div class="card" style="margin-top:12px"><h3>事件队列（优先级）</h3>
+    <div class="row"><span>P0 待处理 <b>${o.event_queue.pending_by_level.P0}</b></span><span>P1 <b>${o.event_queue.pending_by_level.P1}</b></span><span>P2 <b>${o.event_queue.pending_by_level.P2}</b></span><span>P3 <b>${o.event_queue.pending_by_level.P3}</b></span>
+    <span>最高待处理等级 <b>${o.event_queue.highest_pending || '—'}</b></span><span>近 7 天高优占比 <b>${Math.round((o.event_queue.high_ratio_7d || 0) * 100)}%</b>（报警线 ${Math.round((o.event_queue.high_ratio_alert || 0.2) * 100)}%）</span>
+    ${o.event_queue.inflation_warning ? '<span class="badge warn">优先级通胀警告</span>' : ''}${o.event_queue.enabled === false ? '<span class="badge warn">优先级已关闭（FIFO）</span>' : ''}</div>
+    <div class="mut" style="margin-top:6px">一期口径：只按级排序（含老化上浮）、不做真抢占；统计为进程内近似（近 7 天入队流水），面板进程重启后重新计数。</div>
+  </div>` : ''}
+  <div class="card" style="margin-top:12px"><h3>最近审计动态</h3>
+    ${o.recent_audit.length ? '<table><tr><th>时间</th><th>动作</th><th>通道</th><th>详情</th></tr>' + o.recent_audit.map((a) => `<tr><td class="mono">${esc(String(a.ts || '').slice(0, 19).replace('T', ' '))}</td><td>${esc(a.action)}</td><td>${esc(a.actor || 'core')}</td><td class="mono">${esc(JSON.stringify(a).slice(0, 160))}</td></tr>`).join('') + '</table>' : '<p class="mut">暂无审计记录</p>'}
+  </div>`;
+}
+
+/* ---------- 记忆浏览 ---------- */
+let browseTab = 'events';
+async function loadBrowse() {
+  const el = $('#page-browse');
+  el.innerHTML = `<div class="row" style="margin-bottom:12px">
+    ${[['events', '情节事件'], ['facts', '语义事实'], ['people', '人物页'], ['groups', '群体'], ['procedural', '程序记忆']].map(([k, n]) => `<button class="act ${browseTab === k ? 'primary' : ''}" data-btab="${k}">${n}</button>`).join('')}
+    <input type="text" id="b-q" placeholder="关键词过滤" style="flex:1;min-width:140px">
+    <input type="text" id="b-person" placeholder="人物 id 过滤（仅事件）" style="width:150px">
+    <button class="act" id="b-go">过滤</button></div><div id="b-body"></div>`;
+  el.querySelectorAll('[data-btab]').forEach((b) => b.addEventListener('click', () => { browseTab = b.dataset.btab; loadBrowse(); }));
+  $('#b-go').addEventListener('click', renderBrowseBody);
+  await renderBrowseBody();
+}
+async function renderBrowseBody() {
+  const body = $('#b-body');
+  const q = encodeURIComponent($('#b-q').value.trim());
+  const person = encodeURIComponent($('#b-person').value.trim());
+  if (browseTab === 'events') {
+    const r = await api('GET', `/api/events?limit=80&q=${q}&person=${person}`);
+    body.innerHTML = `<p class="mut">共 ${r.total} 条（时间倒序）。受控级显示的是落盘脱敏形态；原文只在 vault 里，点「显示原文」解封并留审计。</p>` +
+      '<table><tr><th>时间</th><th>摘要</th><th>人物/项目</th><th>分级</th><th>门控</th><th></th></tr>' +
+      r.items.map((e) => `<tr><td class="mono">${esc(String(e.event_at || '').slice(0, 16).replace('T', ' '))}</td><td>${esc(e.summary)}</td><td>${esc((e.actors || []).join('、'))}${e.project ? ' · ' + esc(e.project) : ''}</td><td>${levelBadge(e.level)}</td><td class="mono">${e.gate ? e.gate.score + ' / ' + esc(e.gate.status) : ''}</td><td class="row">${e.level === 'controlled' ? `<button class="act" onclick="reveal('${esc(e.event_id)}','事件 ${esc(e.event_id)}')">显示原文</button>` : ''}<button class="act" onclick="sealItem('event','${esc(e.event_id)}')">封存</button></td></tr>`).join('') + '</table>';
+  } else if (browseTab === 'facts') {
+    const r = await api('GET', `/api/facts?status=all&q=${q}`);
+    const badge = (s) => s === 'valid' ? '<span class="badge ok">有效</span>' : s === 'expired' ? '<span class="badge warn">已过期</span>' : '<span class="badge bad">被取代</span>';
+    body.innerHTML = `<p class="mut">共 ${r.total} 条。旧事实关区间而非删除，时点查询仍可达。</p>` +
+      '<table><tr><th>事实</th><th>有效区间</th><th>状态</th><th>强度</th><th>出处</th><th></th></tr>' +
+      r.items.map((f) => `<tr><td><b>${esc(f.subject)}</b>｜${esc(f.predicate)}｜${esc(f.object)}${f.summary ? '<br><span class="mut">' + esc(f.summary) + '</span>' : ''}</td><td class="mono">${esc(f.valid_from || '')} → ${esc(f.valid_to || '今')}</td><td>${badge(f.status)}${f.superseded_by ? '<br><span class="mut">→ ' + esc(f.superseded_by) + '</span>' : ''}</td><td>${f.strength_now}</td><td class="mono">${esc((f.sources || []).join('、'))}</td><td class="row">${/\*\*\*/.test(f.object || '') ? `<button class="act" onclick="reveal('${esc(f.fact_id)}','事实 ${esc(f.fact_id)}')">显示原文</button>` : ''}<button class="act" onclick="sealItem('fact','${esc(f.fact_id)}')">封存</button></td></tr>`).join('') + '</table>';
+  } else if (browseTab === 'people') {
+    const r = await api('GET', '/api/people');
+    body.innerHTML = '<table><tr><th>人物</th><th>关系/层级</th><th>好感度</th><th>最近互动</th><th></th></tr>' +
+      r.items.map((p) => `<tr><td><b>${esc(p.name)}</b> <span class="mut mono">${esc(p.person_id)}</span>${p.sealed ? ' <span class="badge bad">已封存</span>' : ''}</td><td>${esc(p.relation || '')} · ${esc(p.tier || '')}</td><td><b>${p.affinity}</b>${p.affinity_frozen ? ' <span class="badge warn">已冻结</span>' : ''}</td><td class="mono">${esc(String(p.last_interaction_at || '无').slice(0, 16).replace('T', ' '))}</td><td><button class="act" data-person="${esc(p.person_id)}">详情</button></td></tr>`).join('') + '</table>';
+    body.querySelectorAll('[data-person]').forEach((b) => b.addEventListener('click', () => personDetail(b.dataset.person)));
+  } else if (browseTab === 'groups') {
+    const r = await api('GET', '/api/groups');
+    body.innerHTML = `<p class="mut">群体感情：对公司、圈子、社区的态度与主人在其中的位置（态度 -100..100）。</p>` +
+      (r.items.length ? '<table><tr><th>群体</th><th>类型</th><th>主人位置</th><th>态度</th><th>近况</th><th>更新</th></tr>' +
+        r.items.map((g) => `<tr><td><b>${esc(g.name)}</b><br><span class="mono mut">${esc(g.group_id)}</span></td><td>${esc(g.type || '')}</td><td>${esc(g.owner_role || '')}</td><td><b>${g.attitude}</b></td><td>${esc(g.status_note || '')}</td><td class="mono">${esc(String(g.updated_at || '').slice(0, 10))}</td></tr>`).join('') + '</table>' : '<p class="mut">暂无群体记录，用下方表单新增。</p>') +
+      `<div class="card" style="margin-top:12px"><h3>新增/更新群体</h3><div class="row">
+      <input type="text" id="g-name" placeholder="群体名（如：F50 供货商群）" style="flex:1;min-width:160px">
+      <input type="text" id="g-type" placeholder="类型（公司/圈子/社区）" style="width:130px">
+      <input type="text" id="g-role" placeholder="主人在其中的位置" style="width:140px">
+      <input type="number" id="g-att" placeholder="态度 -100..100" style="width:110px">
+      <input type="text" id="g-note" placeholder="近况" style="flex:1;min-width:140px">
+      <button class="act primary" id="g-save">保存</button><span id="g-msg" class="mut"></span></div></div>`;
+    $('#g-save').addEventListener('click', async () => {
+      const payload = { name: $('#g-name').value.trim(), type: $('#g-type').value.trim(), owner_role: $('#g-role').value.trim(), status_note: $('#g-note').value.trim() };
+      const att = $('#g-att').value; if (att !== '') payload.attitude = Number(att);
+      if (!payload.name) { $('#g-msg').textContent = '群体名必填'; return; }
+      await api('POST', '/api/groups', payload);
+      renderBrowseBody();
+    });
+  } else {
+    const r = await api('GET', '/api/procedural');
+    body.innerHTML = r.items.length ? r.items.map((it) => `<div class="card" style="margin-bottom:10px"><h3>${esc(it.file)} <span class="badge">${it.area === 'candidates' ? '候选区' : '正式区'}</span> <span class="mut">${it.size} B · ${esc(String(it.updated_at).slice(0, 10))}</span></h3>${it.content ? '<pre>' + esc(it.content) + '</pre>' : '<p class="mut">（非文本或过大，未载入）</p>'}</div>`).join('') : '<div class="card"><p class="mut">暂无程序记忆条目。反复验证成功的操作会在二期晋升机制里沉淀到正式区；一期只有结构与占位。</p></div>';
+  }
+}
+async function sealItem(kind, id) {
+  if (!confirm('封存这条' + ({ event: '事件', fact: '事实', person: '人物' }[kind] || '内容') + '？封存后检索、简报、巩固、关系面、学习提炼全部绕开它（不是删除，可在「审计与安全」页解封）。')) return;
+  await api('POST', '/api/seal', { kind, id, sealed: true });
+  alert('已封存并记审计。');
+  renderBrowseBody();
+}
+async function personDetail(id) {
+  const d = await api('GET', '/api/people/' + encodeURIComponent(id));
+  const p = d.person;
+  const tom = d.tom || { knows: [], wants: [], misconceptions: [], believes_about_owner: null };
+  const tomList = (arr) => (arr || []).length ? arr.map((t) => `<li>${esc(t.text)} <span class="mut">（推断 · 置信 ${t.confidence}）</span></li>`).join('') : '<li class="mut">暂无</li>';
+  dlg(`<h3>${esc(p.name)}（${esc(p.person_id)}）${d.sealed ? ' <span class="badge bad">已封存</span>' : ''}</h3>
+  <p>关系：${esc(p.relation || '未注明')} · 层级：${esc(p.tier || '')} · 别名：${esc((p.aliases || []).join('、') || '无')}<br>
+  好感度：<b>${p.affinity}</b>${p.affinity_frozen ? '（已冻结）' : ''} · 亲近度 ${p.relationship?.closeness ?? '未评'} · 信任度 ${d.trust_value}（0–100 制） · 趋势 ${esc(p.relationship?.trend || '稳定')}<br>
+  最近互动：${esc(p.last_interaction_at || '无')}${d.facet?.clarify_first ? '<br><span class="badge warn">关系面：先澄清误解（clarify_first）</span>' : ''}</p>
+  ${(p.open_loops || []).filter((l) => !l.done).length ? '<p>未了事项：' + p.open_loops.filter((l) => !l.done).map((l) => esc(l.text)).join('；') + '</p>' : ''}
+  <h4>心智模型（全部为推断，不是事实）</h4>
+  <p style="margin:4px 0">他知道：</p><ul style="margin:2px 0">${tomList(tom.knows)}</ul>
+  <p style="margin:4px 0">他想要：</p><ul style="margin:2px 0">${tomList(tom.wants)}</ul>
+  <p style="margin:4px 0">他的误解：</p><ul style="margin:2px 0">${tomList(tom.misconceptions)}</ul>
+  <p style="margin:4px 0">他对主人的看法：${tom.believes_about_owner ? esc(tom.believes_about_owner.text) + ' <span class="mut">（推断 · 置信 ' + tom.believes_about_owner.confidence + '）</span>' : '<span class="mut">暂无</span>'}</p>
+  <div class="row"><select id="tom-kind"><option value="knows">他知道</option><option value="wants">他想要</option><option value="misconceptions">他的误解</option></select>
+  <input type="text" id="tom-text" placeholder="新增一条心智模型（自动标 inferred）" style="flex:1;min-width:180px">
+  <button class="act" id="tom-add">添加</button></div>
+  <h4>信任调整（非对称：负向 ×1.5 扣减）</h4>
+  <div class="row"><input type="number" id="trust-delta" placeholder="增减（如 -10 / +5）" style="width:130px"><input type="text" id="trust-reason" placeholder="理由" style="flex:1;min-width:140px"><button class="act" id="trust-go">调整信任</button></div>
+  <h4>封存</h4>
+  <div class="row">${d.sealed ? '<button class="act" id="p-unseal">解封此人</button>' : '<button class="act" id="p-seal">封存此人（连带冻结好感度）</button>'}<span class="mut">封存后全管线隔离：检索/简报/巩固/关系面/信号/学习都绕开。</span></div>
+  <h4>好感度变化流水</h4>
+  ${d.affinity_ledger.length ? '<table><tr><th>时间</th><th>申请</th><th>实际</th><th>变更后</th><th>模式</th><th>理由/来源</th></tr>' + d.affinity_ledger.slice(0, 30).map((a) => `<tr><td class="mono">${esc(String(a.ts).slice(0, 16).replace('T', ' '))}</td><td>${a.delta_requested}</td><td>${a.delta_applied}</td><td>${a.value_after}</td><td>${esc(a.kind === 'trust' ? '信任' : a.mode)}</td><td>${esc(a.reason || '')} ${a.source_event_id ? '<span class="mono mut">' + esc(a.source_event_id) + '</span>' : ''}</td></tr>`).join('') + '</table>' : '<p class="mut">暂无流水</p>'}
+  <h4>近期相关事件</h4>
+  ${d.recent_events.length ? d.recent_events.map((e) => `<p class="mono">${esc(String(e.event_at).slice(0, 16).replace('T', ' '))} ${esc(e.summary)}</p>`).join('') : '<p class="mut">暂无</p>'}`);
+  $('#tom-add').addEventListener('click', async () => {
+    const text = $('#tom-text').value.trim(); if (!text) return;
+    await api('POST', '/api/people/' + encodeURIComponent(id) + '/tom', { kind: $('#tom-kind').value, entry: { text, inferred: true, confidence: 0.6 } });
+    personDetail(id);
+  });
+  $('#trust-go').addEventListener('click', async () => {
+    const delta = Number($('#trust-delta').value); if (!delta) return;
+    const r = await api('POST', '/api/people/' + encodeURIComponent(id) + '/trust', { delta, reason: $('#trust-reason').value.trim() });
+    alert(`信任 ${delta} → 实际 ${r.applied}（负向倍率 ${r.multiplier_applied}），现为 ${r.value_after}`);
+    personDetail(id);
+  });
+  const sealBtn = $('#p-seal'), unsealBtn = $('#p-unseal');
+  if (sealBtn) sealBtn.addEventListener('click', async () => { await api('POST', '/api/seal', { kind: 'person', id, sealed: true }); personDetail(id); });
+  if (unsealBtn) unsealBtn.addEventListener('click', async () => { await api('POST', '/api/seal', { kind: 'person', id, sealed: false }); personDetail(id); });
+}
+
+/* ---------- 参数 ---------- */
+let cfgView = null;
+async function loadConfigPage() {
+  const el = $('#page-config');
+  cfgView = await api('GET', '/api/config');
+  const groups = [...new Set(cfgView.meta.map((m) => m.group))];
+  const presetBtns = cfgView.presets.map((p) => `<button class="act" data-preset="${p.name}">${esc(p.label)}</button>`).join('');
+  el.innerHTML = `<div class="card"><h3>预设（一键切换整组参数）</h3><div class="row">${presetBtns}</div>
+    <p class="mut">均衡=设计文档默认值；保守=记性严、忘得慢；激进=记得多、忘得快。切换即写回 config.yaml 并记审计。</p>
+    <div class="row" style="margin-top:8px"><button class="act primary" id="cfg-save">保存修改</button><span id="cfg-msg" class="mut"></span></div></div>
+  ${groups.map((g) => `<div class="card" style="margin-top:12px"><h3>${esc(g)}</h3>` +
+    cfgView.meta.filter((m) => m.group === g).map((m) => {
+      const v = m.path.split('.').reduce((o, k) => (o ? o[k] : undefined), cfgView.values);
+      const input = m.type === 'bool'
+        ? `<select data-path="${m.path}" data-bool="1"><option value="true" ${v === true ? 'selected' : ''}>开（true）</option><option value="false" ${v === false ? 'selected' : ''}>关（false）</option></select>`
+        : m.type === 'enum'
+        ? `<select data-path="${m.path}">${m.options.map((o) => `<option ${o === v ? 'selected' : ''}>${o}</option>`).join('')}</select>`
+        : m.type === 'string'
+          ? `<input type="text" data-path="${m.path}" value="${esc(v)}" style="width:150px">`
+          : `<input type="number" data-path="${m.path}" value="${v}" step="any" min="${m.min}" max="${m.max}" style="width:110px">`;
+      const range = m.type === 'number' ? `${m.min} – ${m.max}` : m.type === 'enum' ? m.options.join(' / ') : m.type === 'bool' ? '开 / 关' : '文本';
+      return `<div class="kv"><div><b>${esc(m.label)}</b><br><span class="mono mut">${esc(m.path)}</span></div><div>${input}</div><div class="mut">默认 ${esc(m.def)}<br>范围 ${range}</div><div class="mut">${esc(m.note || '')}</div></div>`;
+    }).join('') + '</div>').join('')}
+  <div class="card" style="margin-top:12px"><h3>守护红线（只读）</h3>
+    <p class="mut">绝密清单 never_store = <span class="mono">${esc((cfgView.values.guardian.never_store || []).join(', '))}</span>；只记指针、受控加密、主人通道、推断标注——第 0 章红线，不是参数，面板无权修改，谁调都不行。</p></div>`;
+  el.querySelectorAll('[data-preset]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('应用预设「' + b.textContent + '」？将整组写回 config.yaml。')) return;
+    await api('POST', '/api/preset', { name: b.dataset.preset });
+    loadConfigPage();
+  }));
+  $('#cfg-save').addEventListener('click', async () => {
+    const values = {};
+    el.querySelectorAll('[data-path]').forEach((inp) => {
+      const orig = inp.dataset.path.split('.').reduce((o, k) => (o ? o[k] : undefined), cfgView.values);
+      const v = inp.type === 'number' || inp.tagName === 'INPUT' && inp.type === 'number' ? Number(inp.value) : inp.value;
+      if (String(v) !== String(orig)) values[inp.dataset.path] = inp.tagName === 'SELECT' || isNaN(Number(inp.value)) || inp.type === 'text' ? inp.value : Number(inp.value);
+    });
+    const msg = $('#cfg-msg');
+    if (!Object.keys(values).length) { msg.textContent = '没有改动'; return; }
+    try {
+      await api('POST', '/api/config', { values });
+      msg.textContent = '已保存并写回 config.yaml（已记审计）';
+      loadConfigPage();
+    } catch (e) {
+      msg.innerHTML = '<span class="err">保存被拒：' + esc((e.data && e.data.errors ? e.data.errors.map((x) => x.path + '：' + x.error).join('；') : e.message)) + '</span>';
+    }
+  });
+}
+
+/* ---------- 巩固中心 ---------- */
+async function loadConsol() {
+  const el = $('#page-consol');
+  const r = await api('GET', '/api/previews');
+  el.innerHTML = `<div class="card"><h3>深巩固（夜间六步的 MVP）</h3>
+    <p class="mut">先生成预览（拟变更清单），复核后才批准落盘——预览不落盘是铁律，面板不改这个语义。</p>
+    <div class="row"><button class="act primary" id="cs-preview">生成深巩固预览</button><span id="cs-msg" class="mut"></span></div></div>
+  <div class="card" style="margin-top:12px"><h3>预览清单</h3>
+    ${r.items.length ? '<table><tr><th>预览</th><th>生成时间</th><th>事件</th><th>事实草案</th><th>好感度草案</th><th>状态</th><th></th></tr>' + r.items.map((p) => `<tr><td class="mono">${esc(p.preview_id)}</td><td class="mono">${esc(String(p.created_at).slice(0, 19).replace('T', ' '))}</td><td>${p.events_considered}</td><td>${p.facts}</td><td>${p.affinity}</td><td>${p.applied_at ? '<span class="badge ok">已落盘</span>' : '<span class="badge warn">待批准</span>'}</td><td class="row"><button class="act" data-view="${esc(p.preview_id)}">查看报告</button>${p.applied_at ? '' : `<button class="act" data-apply="${esc(p.preview_id)}">批准落盘</button>`}</td></tr>`).join('') + '</table>' : '<p class="mut">暂无预览</p>'}
+  </div>
+  <div class="card" style="margin-top:12px"><h3>轻巩固（处理外部增量）</h3>
+    <p class="mut">轻巩固按设计即时落盘：把宿主会话缓冲里的增量事件贴进来（JSON 数组），逐条过扫描与门控后抽取事实/好感度证据；失败原文进隔离区不丢弃。它与深巩固的预览-批准流程是两回事。</p>
+    <textarea id="cs-light" placeholder='[{"summary":"决定：……","project":"F50","actors":["user","person:laowang"]}]'></textarea>
+    <div class="row" style="margin-top:8px"><button class="act" id="cs-light-go">执行轻巩固</button><span id="cs-light-msg" class="mut"></span></div></div>`;
+  $('#cs-preview').addEventListener('click', async () => {
+    const p = await api('POST', '/api/consolidate/preview', {});
+    $('#cs-msg').textContent = '已生成预览 ' + p.preview_id + '（事实草案 ' + p.fact_drafts.length + ' 条）';
+    loadConsol();
+  });
+  el.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', async () => {
+    const d = await api('GET', '/api/previews/' + encodeURIComponent(b.dataset.view));
+    dlg('<h3>巩固预览报告</h3><pre>' + esc(d.md || JSON.stringify(d.preview, null, 2)) + '</pre>');
+  }));
+  el.querySelectorAll('[data-apply]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('批准落盘预览 ' + b.dataset.apply + '？落盘后事实与好感度即生效。')) return;
+    await api('POST', '/api/previews/' + encodeURIComponent(b.dataset.apply) + '/apply', {});
+    loadConsol();
+  }));
+  $('#cs-light-go').addEventListener('click', async () => {
+    let events;
+    try { events = JSON.parse($('#cs-light').value); } catch { $('#cs-light-msg').innerHTML = '<span class="err">JSON 解析失败</span>'; return; }
+    const r = await api('POST', '/api/consolidate/light', { events });
+    $('#cs-light-msg').textContent = `收到 ${r.received}：落盘 ${r.persisted}、暂存 ${r.held}、丢弃 ${r.dropped}、秘密拦截 ${r.secret_blocked}、隔离 ${r.quarantined}；新增事实 ${(r.facts_added || []).length} 条`;
+  });
+}
+
+/* ---------- 插件（器官） ---------- */
+async function loadOrgans() {
+  const el = $('#page-organs');
+  const r = await api('GET', '/api/organs');
+  const statusBadge = (s) => ({ active: '<span class="badge ok">启用中</span>', installed: '<span class="badge">已装未启用</span>', disabled: '<span class="badge warn">已停用</span>', not_installed: '<span class="badge">待接入</span>' })[s] || esc(s);
+  const checkBadge = (c) => !c ? '' : c.errors.length ? '<span class="badge bad">自检错误</span>' : c.warnings.length ? '<span class="badge warn">自检警告</span>' : '<span class="badge ok">自检通过</span>';
+  el.innerHTML = `<p class="mut">器官注册表共 ${r.organs.length} 个（设计第 10 章）。加装三步：① 注册表加一条 → ② 放好适配器（MCP/插件/模块）→ ③ 在此启用。待接入的器官只展示，不可启停。</p>
+  <table><tr><th>器官</th><th>类别</th><th>状态</th><th>启停</th><th>发布 / 订阅</th><th>隐私</th><th>接入</th><th>契约自检</th></tr>
+  ${r.organs.map((o) => `<tr>
+    <td><b>${esc(o.name)}</b><br><span class="mono mut">${esc(o.id)} · v${esc(o.version)}</span><br><span class="mut">${esc(o.notes)}</span></td>
+    <td>${esc(o.kind)}</td><td>${statusBadge(o.status)}</td>
+    <td><input type="checkbox" class="switch" data-organ="${esc(o.id)}" ${o.enabled ? 'checked' : ''} ${o.status === 'not_installed' ? 'disabled title="待接入，不可启停"' : ''}></td>
+    <td><div class="chips">${o.publishes.map((x) => '<span class="chip">↑ ' + esc(x) + '</span>').join('') || '<span class="mut">无发布</span>'}</div><div class="chips" style="margin-top:3px">${o.subscribes.map((x) => '<span class="chip">↓ ' + esc(x) + '</span>').join('') || '<span class="mut">无订阅</span>'}</div></td>
+    <td>${o.privacy_level === 'controlled' ? '<span class="badge ctrl">受控</span>' : '<span class="badge">公开</span>'}</td>
+    <td class="mono">${esc(o.access)}</td>
+    <td>${checkBadge(o.check)}${o.check && (o.check.errors.length || o.check.warnings.length) ? '<br><span class="mut">' + esc([...o.check.errors, ...o.check.warnings].join('；')) + '</span>' : ''}</td>
+  </tr>`).join('')}</table>`;
+  el.querySelectorAll('[data-organ]').forEach((sw) => sw.addEventListener('change', async () => {
+    try {
+      await api('POST', '/api/organs/' + encodeURIComponent(sw.dataset.organ) + '/toggle', { enabled: sw.checked });
+      loadOrgans();
+    } catch (e) { alert('启停失败：' + e.message); sw.checked = !sw.checked; }
+  }));
+}
+
+/* ---------- 人格 ---------- */
+const TRAIT_LABELS = { openness: '开放性', conscientiousness: '尽责性', extraversion: '外向性', agreeableness: '宜人性', stability: '情绪稳定性', humor: '幽默感', verbosity: '话多程度', risk_preference: '风险偏好' };
+const TRAIT_KEYS = Object.keys(TRAIT_LABELS);
+const TRAIT_COLORS = ['#2f5fd0', '#177245', '#b3261e', '#7a3fd0', '#8a6d00', '#0e7c86', '#c2185b', '#5d4037'];
+const SRC_LABELS = { owner_chat: '主人对话', person_chat: '人物聊天', browse: '浏览内容', master_feedback: '主人显式反馈' };
+function radarSvg(p) {
+  const keys = ['openness', 'conscientiousness', 'extraversion', 'agreeableness', 'stability'];
+  const cx = 120, cy = 108, R = 76;
+  const pt = (i, v) => { const a = (-90 + i * 72) * Math.PI / 180; return [cx + R * v * Math.cos(a), cy + R * v * Math.sin(a)]; };
+  const poly = (vals) => keys.map((k, i) => pt(i, vals[k]).map((n) => n.toFixed(1)).join(',')).join(' ');
+  const rings = [0.25, 0.5, 0.75, 1].map((r) => `<polygon points="${poly(Object.fromEntries(keys.map((k) => [k, r])))}" fill="none" stroke="#dfe3ec"/>`).join('');
+  const labels = keys.map((k, i) => { const [x, y] = pt(i, 1.22); return `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" font-size="11" text-anchor="middle" fill="#68738a">${TRAIT_LABELS[k]}</text>`; }).join('');
+  return `<svg width="240" height="226" viewBox="0 0 240 226">${rings}<polygon points="${poly(p.traits.baseline)}" fill="rgba(120,130,150,.16)" stroke="#98a2b8" stroke-width="1.5"/><polygon points="${poly(p.traits.current)}" fill="rgba(47,95,208,.18)" stroke="#2f5fd0" stroke-width="2"/>${labels}</svg>`;
+}
+function curvesSvg(history) {
+  if (!history.length) return '<p class="mut">暂无变更记录——人格还没被信号或主人改动过。</p>';
+  const W = 660, H = 216, padL = 34, padR = 8, padT = 8, padB = 20;
+  const n = history.length;
+  const X = (i) => padL + (W - padL - padR) * (n === 1 ? 0.5 : i / (n - 1));
+  const Y = (v) => padT + (H - padT - padB) * (1 - v);
+  const grid = [0, 0.5, 1].map((v) => `<line x1="${padL}" y1="${Y(v)}" x2="${W - padR}" y2="${Y(v)}" stroke="#dfe3ec"/><text x="4" y="${Y(v) + 4}" font-size="10" fill="#68738a">${v}</text>`).join('');
+  const lines = TRAIT_KEYS.map((k, ci) => {
+    const pts = [];
+    history.forEach((e, i) => { if (e.key === k && typeof e.new === 'number') { if (!pts.length && typeof e.old === 'number') pts.push([X(i), Y(e.old)]); pts.push([X(i), Y(e.new)]); } });
+    if (!pts.length) return '';
+    return `<polyline points="${pts.map(([x, y]) => x.toFixed(1) + ',' + y.toFixed(1)).join(' ')}" fill="none" stroke="${TRAIT_COLORS[ci]}" stroke-width="1.8"/>`;
+  }).join('');
+  const legend = TRAIT_KEYS.map((k, ci) => `<span class="chip" style="border-left:8px solid ${TRAIT_COLORS[ci]}">${TRAIT_LABELS[k]}</span>`).join(' ');
+  return `<svg width="100%" viewBox="0 0 ${W} ${H}" style="max-width:${W}px">${grid}${lines}</svg><div class="chips" style="margin-top:4px">${legend}</div><p class="mut">横轴为变更流水顺序（含进化结算、回归、主人定版、回滚）；每次结算的位移以千分位计，靠长期反复信号成形。</p>`;
+}
+async function loadPersona() {
+  const el = $('#page-persona');
+  const d = await api('GET', '/api/persona');
+  const p = d.personality;
+  const fmt = (v) => (typeof v === 'number' ? v.toFixed(2) : esc(v));
+  const offBadge = (v) => v > 0.005 ? `<span class="badge ok">+${v.toFixed(2)}</span>` : v < -0.005 ? `<span class="badge warn">${v.toFixed(2)}</span>` : '<span class="mut">±0</span>';
+  el.innerHTML = `
+  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">
+    <div class="card"><h3>人格雷达（蓝=当前值，灰=基线）</h3>${radarSvg(p)}
+      <p class="mut">最近结算：${p.meta?.last_settled_at ? esc(String(p.meta.last_settled_at).slice(0, 19).replace('T', ' ')) : '尚未结算'} · 待结算信号 ${d.pending_count} 条</p></div>
+    <div class="card"><h3>主人控制</h3>
+      <div class="row"><span>进化开关</span><input type="checkbox" class="switch" id="ps-evo" ${d.evolution_enabled ? 'checked' : ''}><span class="mut">${d.evolution_enabled ? '进化中：信号在夜间结算时生效' : '已冻结：信号只攒不结算'}</span></div>
+      <p class="mut" style="margin-top:8px">手动定版：直接设定某个特质（当前值与基线一起定版，走 core 接口、写流水与审计；锁定区不在此列）。</p>
+      ${TRAIT_KEYS.map((k) => `<div class="row" style="margin:4px 0"><span style="width:86px">${TRAIT_LABELS[k]}</span><span class="mono" style="width:44px">${fmt((k in p.traits.current) ? p.traits.current[k] : p.style.current[k])}</span><input type="number" min="0" max="1" step="0.05" value="${(k in p.traits.current) ? p.traits.current[k] : p.style.current[k]}" data-ptrait="${k}" style="width:92px"><button class="act" data-pset="${k}">定版</button></div>`).join('')}
+      <div class="row" style="margin-top:10px"><span>回滚到</span><input type="datetime-local" id="ps-restore-at"><button class="act" id="ps-restore">回滚</button><span id="ps-msg" class="mut"></span></div>
+      <p class="mut">回滚用 personality.jsonl 的旧值链重建该时刻状态（含基线），回滚本身也记流水。口头禅（当前：${(p.style.current.catchphrases || []).map(esc).join('、') || '无'}）请直接编辑 data/personality.json 的 style.current.catchphrases。</p>
+    </div>
+    <div class="card"><h3>信号来源构成（谁在影响我）</h3>
+      ${d.by_source.length ? d.by_source.map((s) => `<div style="margin:6px 0"><div class="row"><span style="width:110px">${esc(SRC_LABELS[s.type] || s.type)}</span><span><b>${s.count}</b> 条 · ${s.share}%</span></div><div style="height:8px;background:#eef1f6;border-radius:99px"><div style="height:8px;width:${s.share}%;background:var(--acc);border-radius:99px"></div></div></div>`).join('') : '<p class="mut">暂无信号记录</p>'}
+      <p class="mut">权重：主人对话 1.0 ＞ 高好感人物 0.5 ＞ 普通人物 0.25 ＞ 浏览内容 0.1；单一来源单日贡献有封顶，防被单一来源塑形。</p>
+      <h3 style="margin-top:14px">待结算信号（最近 ${d.pending_signals.length} 条）</h3>
+      ${d.pending_signals.length ? '<table><tr><th>时间</th><th>来源</th><th>特质</th><th>方向</th><th>强度</th></tr>' + d.pending_signals.slice(0, 10).map((s) => `<tr><td class="mono">${esc(String(s.at || '').slice(5, 16).replace('T', ' '))}</td><td>${esc(SRC_LABELS[s.source_type] || s.source_type)}<br><span class="mut mono">${esc(s.source_ref || '')}</span></td><td>${esc(TRAIT_LABELS[s.trait] || s.trait)}</td><td>${s.direction > 0 ? '+1' : '−1'}</td><td>${s.strength}</td></tr>`).join('') + '</table>' : '<p class="mut">缓冲为空</p>'}
+    </div>
+  </div>
+  <div class="card" style="margin-top:12px"><h3>进化曲线（变更流水 ${d.history.length} 条）</h3>${curvesSvg(d.history)}</div>
+  <div class="card" style="margin-top:12px"><h3>关系面（对每个人的表现调制）</h3>
+    ${d.facets.length ? '<table><tr><th>人物</th><th>好感度</th><th>热情 warmth</th><th>直言 directness</th><th>玩笑上限 humor_cap</th><th>正式度 formality</th><th>称呼</th></tr>' + d.facets.map((f) => `<tr><td><b>${esc(f.name || '')}</b> <span class="mut">${esc(f.relation || '')}</span></td><td>${f.affinity}</td><td>${f.warmth.toFixed(2)} ${offBadge(f.offsets.warmth)}</td><td>${f.directness.toFixed(2)} ${offBadge(f.offsets.directness)}</td><td>${f.humor_cap.toFixed(2)} ${offBadge(f.offsets.humor_cap)}</td><td>${f.formality.toFixed(2)}</td><td>${esc(f.address || '')}</td></tr>`).join('') + '</table>' : '<p class="mut">暂无人物页</p>'}
+    <p class="mut">关系面由全局人格 × 好感度/信任度/亲近度/关系类型算出，调制幅度受 persona.facet_max_modulation 钳制；骨子里是同一个人，只是态度不同。</p></div>
+  <div class="card" style="margin-top:12px"><h3>锁定区（只读 · 第零原则）</h3>
+    <p>核心价值观：${(p.locked.core_values || []).map(esc).join('；')}</p>
+    <p>安全与保密底线：${esc(p.locked.safety_baseline || '')}</p>
+    <p>身份认同：${esc(p.locked.identity || '')}</p>
+    <p class="mut">锁定区任何程序接口都拒绝修改（尝试会被拒绝并写审计）；只能由主人直接编辑 data/personality.json 的 locked 段。</p></div>`;
+  $('#ps-evo').addEventListener('change', async (e) => {
+    try { await api('POST', '/api/persona/evolution', { enabled: e.target.checked }); loadPersona(); }
+    catch (err) { alert('开关保存失败：' + err.message); e.target.checked = !e.target.checked; }
+  });
+  el.querySelectorAll('[data-pset]').forEach((b) => b.addEventListener('click', async () => {
+    const inp = el.querySelector(`[data-ptrait="${b.dataset.pset}"]`);
+    try {
+      const r = await api('POST', '/api/persona/trait', { trait: b.dataset.pset, value: Number(inp.value) });
+      $('#ps-msg').textContent = `已定版 ${TRAIT_LABELS[r.key] || r.key}：${r.old} → ${r.new}（已记审计）`;
+      loadPersona();
+    } catch (err) { $('#ps-msg').innerHTML = '<span class="err">定版被拒：' + esc(err.message) + '</span>'; }
+  }));
+  $('#ps-restore').addEventListener('click', async () => {
+    const at = $('#ps-restore-at').value;
+    if (!at) { $('#ps-msg').textContent = '先选回滚目标时间'; return; }
+    if (!confirm('回滚人格到 ' + at + ' 的状态？回滚本身会记入流水，之后仍可再回滚回来。')) return;
+    try {
+      const r = await api('POST', '/api/persona/restore', { at });
+      $('#ps-msg').textContent = '已回滚到 ' + r.restored_to + '，变更：' + (Object.keys(r.changed || {}).join('、') || '无');
+      loadPersona();
+    } catch (err) { $('#ps-msg').innerHTML = '<span class="err">回滚失败：' + esc(err.message) + '</span>'; }
+  });
+}
+
+/* ---------- 状态（心情 / 世界观 / 影响总账） ---------- */
+function moodCurveSvg(history) {
+  if (!history.length) return '<p class="mut">暂无心情流水——事件带 affect 写入时会自动汇入。</p>';
+  const W = 520, H = 120, padL = 26, padR = 6, padT = 6, padB = 14;
+  const pts = history.slice(-40);
+  const X = (i) => padL + (W - padL - padR) * (pts.length === 1 ? 0.5 : i / (pts.length - 1));
+  const Y = (v) => padT + (H - padT - padB) * (1 - (v + 1) / 2);
+  const line = (key, color) => `<polyline points="${pts.map((e, i) => X(i).toFixed(1) + ',' + Y(e[key]).toFixed(1)).join(' ')}" fill="none" stroke="${color}" stroke-width="1.8"/>`;
+  const grid = [1, 0, -1].map((v) => `<line x1="${padL}" y1="${Y(v)}" x2="${W - padR}" y2="${Y(v)}" stroke="#dfe3ec"/><text x="2" y="${Y(v) + 3}" font-size="9" fill="#68738a">${v}</text>`).join('');
+  return `<svg width="100%" viewBox="0 0 ${W} ${H}" style="max-width:${W}px">${grid}${line('valence', '#2f5fd0')}${line('energy', '#177245')}</svg><div class="chips"><span class="chip" style="border-left:8px solid #2f5fd0">效价 valence</span><span class="chip" style="border-left:8px solid #177245">精力 energy（同轴映射）</span></div>`;
+}
+async function loadState() {
+  const el = $('#page-state');
+  const d = await api('GET', '/api/state');
+  const m = d.mood, w = d.worldview, inf = d.influence;
+  const bBadge = (s) => ({ active: '<span class="badge ok">生效中</span>', candidate: '<span class="badge">候选</span>', tension: '<span class="badge bad">张力</span>', retired: '<span class="badge warn">已退役</span>' })[s] || esc(s);
+  el.innerHTML = `
+  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))">
+    <div class="card"><h3>心情（快变量 · 此刻的天气）</h3>
+      <div class="big">${esc(m.quadrant)}</div>
+      <p>效价 <b>${m.valence}</b>（基线 ${m.baseline.valence}）· 精力 <b>${m.energy}</b>（基线 ${m.baseline.energy}）<br>
+      <span class="mut">半衰期回归中，速率受人格情绪稳定性（${m.stability_used}）调制；检索偏置已被使用 ${m.bias_count} 次（元认知可查）。</span></p>
+      ${moodCurveSvg(d.mood.history)}
+      <div class="row" style="margin-top:8px"><span class="mut">手动信号：</span>
+      <button class="act" data-mood="0.2,0.1">提振 +</button><button class="act" data-mood="-0.2,-0.1">低落 −</button><button class="act" data-mood="0,-0.2">疲惫</button></div>
+    </div>
+    <div class="card"><h3>环境影响总账（人格 + 世界观共用一本账）</h3>
+      <p>总计 <b>${inf.total}</b> 条影响记录 · 人格层 ${inf.by_layer.persona || 0} · 世界观层 ${inf.by_layer.worldview || 0}</p>
+      ${inf.top_source ? `<p>最大单一来源：<b>${esc(inf.top_source.key)}</b> 占 ${inf.top_source.share}%${inf.top_source.share >= 50 ? ' <span class="badge bad">过半——有被单一来源带偏的风险</span>' : ''}</p>` : '<p class="mut">暂无记录</p>'}
+      ${inf.items.length ? '<table><tr><th>时间</th><th>层</th><th>来源</th><th>计数</th><th>说明</th></tr>' + inf.items.slice(0, 12).map((e) => `<tr><td class="mono">${esc(String(e.at || '').slice(5, 16).replace('T', ' '))}</td><td>${e.layer === 'persona' ? '人格' : '世界观'}</td><td>${esc(e.source_type)}</td><td>${e.count}</td><td class="mut">${esc(e.note || '')}</td></tr>`).join('') + '</table>' : ''}
+      <p class="mut">防的是"多层同源叠加漂移"：同一个人/同一个站同时推人格又推世界观，在这本账里一眼可见。</p>
+    </div>
+  </div>
+  <div class="card" style="margin-top:12px"><h3>世界观（信念层：存看法不存事实；候选 ${w.candidates} · 生效 ${w.actives} · 张力 ${w.tensions}）</h3>
+    <p class="mut">立场摘要（注入用）：${esc(w.summary || '（尚未形成）')}</p>
+    <p class="mut">核心信念与人格锁定区共享引用（只读）：${esc((w.locked_reference?.core_values || []).join('；'))}。世界观通道改不了它们。</p>
+    ${w.beliefs.length ? '<table><tr><th>信念</th><th>主题</th><th>立场</th><th>置信</th><th>证据</th><th>状态</th><th>来源</th><th></th></tr>' + w.beliefs.slice(0, 30).map((b) => `<tr><td>${esc(b.proposition)}${b.core ? ' <span class="badge ctrl">核心</span>' : ''}</td><td>${esc(b.topic)}</td><td>${esc(b.stance)}</td><td>${b.confidence}</td><td>${(b.evidence || []).length}</td><td>${bBadge(b.status)}</td><td>${esc(b.source_type)}</td><td class="row">${b.status === 'candidate' ? `<button class="act" data-bact="${esc(b.belief_id)}" data-to="active">晋升</button>` : ''}${b.status !== 'retired' && !b.core ? `<button class="act" data-bact="${esc(b.belief_id)}" data-to="retired">退役</button>` : ''}</td></tr>`).join('') + '</table>' : '<p class="mut">暂无信念——学习沉淀与巩固提炼会先进候选。</p>'}
+    <div class="row" style="margin-top:10px"><input type="text" id="wb-prop" placeholder="新信念（如：国内网络对 CF 不友好，方案要预设备用路线）" style="flex:1;min-width:220px">
+    <input type="text" id="wb-topic" placeholder="主题" style="width:120px">
+    <select id="wb-stance"><option value="for">支持 for</option><option value="against">反对 against</option><option value="neutral">中立</option></select>
+    <button class="act primary" id="wb-add">以候选新增</button><span id="wb-msg" class="mut"></span></div>
+    <p class="mut">学习/巩固来的信念只能进候选；同主题反向立场会自动标张力，不覆盖——攒证据或由你裁决。</p>
+  </div>`;
+  el.querySelectorAll('[data-mood]').forEach((b) => b.addEventListener('click', async () => {
+    const [dv, de] = b.dataset.mood.split(',').map(Number);
+    await api('POST', '/api/mood/signal', { d_valence: dv, d_energy: de, note: '面板手动信号' });
+    loadState();
+  }));
+  el.querySelectorAll('[data-bact]').forEach((b) => b.addEventListener('click', async () => {
+    await api('POST', '/api/beliefs/' + encodeURIComponent(b.dataset.bact) + '/status', { status: b.dataset.to });
+    loadState();
+  }));
+  $('#wb-add').addEventListener('click', async () => {
+    const proposition = $('#wb-prop').value.trim(), topic = $('#wb-topic').value.trim();
+    if (!proposition || !topic) { $('#wb-msg').textContent = '信念与主题必填'; return; }
+    const r = await api('POST', '/api/beliefs', { proposition, topic, stance: $('#wb-stance').value, confidence: 0.6, evidence: [] });
+    $('#wb-msg').textContent = r.belief ? `已新增（${r.belief.status}）` : '新增失败';
+    loadState();
+  });
+}
+
+/* ---------- 驱动（主动性 / 预期记忆 / 主动学习） ---------- */
+async function loadDrive() {
+  const el = $('#page-drive');
+  const [d, ln] = await Promise.all([api('GET', '/api/drive'), api('GET', '/api/learn')]);
+  const dv = d.drives;
+  const gauge = (label, v) => `<div style="margin:6px 0"><div class="row"><span style="width:70px">${label}</span><b>${v}</b><span class="mut">阈值 ${d.threshold}</span></div><div style="height:9px;background:#eef1f6;border-radius:99px"><div style="height:9px;width:${Math.round(v * 100)}%;background:${v >= d.threshold ? 'var(--warn)' : 'var(--acc)'};border-radius:99px"></div></div></div>`;
+  const authzBadge = (a) => a === 'ask' ? '<span class="badge warn">ask 先问</span>' : a === 'report' ? '<span class="badge">report 报备</span>' : '<span class="badge ok">direct 直接做</span>';
+  const intRow = (i) => `<tr><td class="mono">${esc(String(i.created_at || '').slice(5, 16).replace('T', ' '))}</td><td>${esc(i.text)}${i.redacted ? ' <span class="badge ctrl">已脱敏</span>' : ''}<br><span class="mut">为什么：${(i.why || []).map(esc).join('；')}</span></td><td>${esc(i.type)}/${esc(i.category)}</td><td>${authzBadge(i.authz)}</td><td>${i.status === 'queued' ? '<span class="badge warn">排队（' + esc(i.suppressed_reason || '') + '）</span>' : i.status === 'pending' ? (i.disposition === 'awaiting_owner' ? '<span class="badge bad">等主人批准</span>' : i.disposition === 'auto_ok' ? '<span class="badge ok">可直接做</span>' : '<span class="badge">已报备</span>') : esc(i.status)}</td><td class="row">${i.status === 'pending' || i.status === 'queued' ? `<button class="act" data-int="${esc(i.intention_id)}" data-to="done">完成</button><button class="act" data-int="${esc(i.intention_id)}" data-to="dismissed">忽略</button>` : ''}</td></tr>`;
+  el.innerHTML = `
+  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))">
+    <div class="card"><h3>三驱动值（过阈生成意图）</h3>
+      ${gauge('责任', dv.responsibility)}${gauge('好奇', dv.curiosity)}${gauge('亲和', dv.affinity)}
+      <p class="mut">安静时段 ${d.quiet_hours.start}:00–${d.quiet_hours.end}:00（现在${d.quiet_now ? '正安静' : '不'}安静）· 每日打扰上限 ${d.daily_interrupt_cap} · 授权矩阵：对外 ${esc(d.authz.outbound)} / 本机整理 ${esc(d.authz.self_organize)} / 学习 ${esc(d.authz.learn)} / 内部 ${esc(d.authz.internal)}（参数页「驱动」分组可调）</p>
+      <div class="row"><button class="act primary" id="dv-tick">立即 tick（检查触发并生成意图）</button><span id="dv-msg" class="mut"></span></div>
+    </div>
+    <div class="card"><h3>开放环路（没做完的事，张力随时间涨）</h3>
+      ${d.loops.filter((l) => l.status === 'open').length ? '<table><tr><th>事项</th><th>来源</th><th>张力</th><th></th></tr>' + d.loops.filter((l) => l.status === 'open').map((l) => `<tr><td>${esc(l.text)}${l.due_at ? '<br><span class="mut">到期 ' + esc(l.due_at) + '</span>' : ''}</td><td>${esc(l.source)}</td><td><b>${l.tension_now}</b></td><td><button class="act" data-loop="${esc(l.loop_id)}">关闭</button></td></tr>`).join('') + '</table>' : '<p class="mut">暂无开放环路</p>'}
+      <div class="row" style="margin-top:8px"><input type="text" id="lp-text" placeholder="登记未了事项" style="flex:1;min-width:160px"><button class="act" id="lp-add">登记</button></div>
+    </div>
+    <div class="card"><h3>预期记忆（未来的意图，触发命中才顶上来）</h3>
+      ${d.prospective.length ? '<table><tr><th>内容</th><th>触发</th><th>状态</th><th></th></tr>' + d.prospective.slice(0, 15).map((p) => `<tr><td>${esc(p.content)}</td><td class="mono">${esc(p.trigger.type)} ${esc(JSON.stringify(p.trigger.spec || {}))}</td><td>${p.status === 'armed' ? '<span class="badge">待命</span>' : p.status === 'fired' ? '<span class="badge ok">已触发</span>' : '<span class="badge warn">已取消</span>'}</td><td>${p.status === 'armed' ? `<button class="act" data-pros="${esc(p.pros_id)}">取消</button>` : ''}</td></tr>`).join('') + '</table>' : '<p class="mut">暂无预期记忆</p>'}
+      <div class="row" style="margin-top:8px"><input type="text" id="pr-content" placeholder="未来要做的事" style="flex:1;min-width:150px">
+      <select id="pr-type"><option value="time">到时间</option><option value="person">见到某人</option><option value="topic">聊到话题</option><option value="event">某事件发生</option></select>
+      <input type="text" id="pr-spec" placeholder="spec：时间 ISO / 人物 id / 关键词" style="width:190px">
+      <button class="act" id="pr-add">登记</button></div>
+    </div>
+  </div>
+  <div class="card" style="margin-top:12px"><h3>意图队列（它想主动做的事，都能看到为什么）</h3>
+    ${d.intentions.length ? '<table><tr><th>时间</th><th>意图（附原因链）</th><th>类别</th><th>授权</th><th>状态</th><th></th></tr>' + d.intentions.slice(0, 25).map(intRow).join('') + '</table>' : '<p class="mut">暂无意图——驱动值过阈或预期记忆命中时，tick 会生成。</p>'}
+  </div>
+  <div class="card" style="margin-top:12px"><h3>主动学习（缺口 ${ln.gaps.filter((g) => g.status === 'open').length} 个开放 · 今日沉淀预算 ${d.learning.budget_today.used}/${d.learning.budget_today.limit}）</h3>
+    <p class="mut">本体只做记账与规则：抓取与理解由宿主/器官执行，材料经 ingest 按来源分级沉淀（主人 1.0 / 权威 0.8 / 社区 0.4）；对外查询只出问题文本，不带任何记忆内容。</p>
+    ${ln.gaps.length ? '<table><tr><th>缺口（不知道什么）</th><th>来源</th><th>状态</th><th>考试</th><th></th></tr>' + ln.gaps.slice(0, 20).map((g) => `<tr><td>${esc(g.question)}</td><td>${esc(g.source)}</td><td>${g.status === 'open' ? '<span class="badge warn">开放</span>' : '<span class="badge ok">已关闭</span>'}</td><td>${g.exam ? (g.exam.passed ? '答对 ✓' : '未过') : '未考'}</td><td class="row">${g.status === 'open' ? `<button class="act" data-exam="${esc(g.gap_id)}" data-pass="1">记答对</button><button class="act" data-exam="${esc(g.gap_id)}" data-pass="0">记未过</button>` : ''}</td></tr>`).join('') + '</table>' : '<p class="mut">暂无缺口</p>'}
+    <div class="row" style="margin-top:8px"><input type="text" id="gap-q" placeholder="登记一个知识缺口（答不上来的问题）" style="flex:1;min-width:200px"><button class="act" id="gap-add">登记缺口</button></div>
+    <h3 style="margin-top:14px">沉淀候选（未晋升不入正式记忆）</h3>
+    ${ln.candidates.length ? '<table><tr><th>候选</th><th>类别</th><th>来源分级</th><th>置信</th><th>状态</th><th></th></tr>' + ln.candidates.slice(-15).reverse().map((c) => `<tr><td>${c.kind === 'fact' ? esc(c.subject + '｜' + c.predicate + '｜' + c.object) : esc(c.topic || c.file || '')}</td><td>${esc(c.kind)}</td><td>${esc(c.source_tier)}</td><td>${c.confidence}</td><td>${c.status === 'promoted' ? '<span class="badge ok">已晋升</span>' : '<span class="badge">候选</span>'}</td><td>${c.status === 'candidate' && c.kind === 'fact' ? `<button class="act" data-promote="${esc(c.cand_id)}">晋升为事实</button>` : ''}</td></tr>`).join('') + '</table>' : '<p class="mut">暂无候选</p>'}
+    <p class="mut">能力清单（学成记账）：${(ln.capabilities || []).length ? ln.capabilities.map((s) => `<span class="chip">${esc(s.name)}</span>`).join(' ') : '暂无——考试答对后自动更新'}</p>
+  </div>`;
+  $('#dv-tick').addEventListener('click', async () => {
+    const r = await api('POST', '/api/drive/tick', {});
+    $('#dv-msg').textContent = `生成 ${r.generated.length} · 排队 ${r.queued.length} · 拒绝 ${r.rejected.length} · 预期触发 ${r.fired_prospective.length}`;
+    loadDrive();
+  });
+  $('#lp-add').addEventListener('click', async () => {
+    const text = $('#lp-text').value.trim(); if (!text) return;
+    await api('POST', '/api/loops', { text });
+    loadDrive();
+  });
+  el.querySelectorAll('[data-loop]').forEach((b) => b.addEventListener('click', async () => { await api('POST', '/api/loops/' + encodeURIComponent(b.dataset.loop) + '/close', {}); loadDrive(); }));
+  $('#pr-add').addEventListener('click', async () => {
+    const content = $('#pr-content').value.trim(); if (!content) return;
+    const type = $('#pr-type').value, specRaw = $('#pr-spec').value.trim();
+    const spec = type === 'time' ? { at: specRaw } : type === 'person' ? { person_id: specRaw } : { keyword: specRaw };
+    await api('POST', '/api/prospective', { content, trigger: { type, spec }, category: 'internal' });
+    loadDrive();
+  });
+  el.querySelectorAll('[data-pros]').forEach((b) => b.addEventListener('click', async () => { await api('POST', '/api/prospective/' + encodeURIComponent(b.dataset.pros) + '/cancel', {}); loadDrive(); }));
+  el.querySelectorAll('[data-int]').forEach((b) => b.addEventListener('click', async () => { await api('POST', '/api/intentions/' + encodeURIComponent(b.dataset.int) + '/status', { status: b.dataset.to }); loadDrive(); }));
+  $('#gap-add').addEventListener('click', async () => {
+    const q = $('#gap-q').value.trim(); if (!q) return;
+    await api('POST', '/api/learn/gap', { question: q, source: 'manual' });
+    loadDrive();
+  });
+  el.querySelectorAll('[data-exam]').forEach((b) => b.addEventListener('click', async () => { await api('POST', '/api/learn/exam', { gap_id: b.dataset.exam, passed: b.dataset.pass === '1' }); loadDrive(); }));
+  el.querySelectorAll('[data-promote]').forEach((b) => b.addEventListener('click', async () => { await api('POST', '/api/learn/promote', { cand_id: b.dataset.promote }); loadDrive(); }));
+}
+
+/* ---------- 内心（自传 / 意识流 / 预演 / 灵感箱 / 元认知） ---------- */
+async function loadInner() {
+  const el = $('#page-inner');
+  const d = await api('GET', '/api/inner');
+  const h = d.health;
+  el.innerHTML = `
+  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))">
+    <div class="card"><h3>元认知健康报告（它对自己的监控）</h3>
+      <p>事实自相矛盾 <b>${h.fact_conflict_count}</b> 处 · 世界观张力 <b>${h.worldview_tensions}</b> · 低置信生效信念 <b>${h.low_confidence_beliefs.length}</b> 条<br>
+      直觉校准：样本 ${h.intuition.samples}，准确率 ${h.intuition.accuracy ?? '—'} —— ${esc(h.intuition.suggestion)}<br>
+      不知道清单 <b>${h.open_gaps}</b> 项 · 心情偏置已用 ${h.mood_bias_count} 次 · 最大影响来源 ${h.influence_top_source ? esc(h.influence_top_source.key) + '（' + h.influence_top_source.share + '%）' : '—'}</p>
+      ${h.fact_conflicts.length ? '<p class="mut">矛盾明细：' + h.fact_conflicts.map((c) => esc(c.key) + ' → ' + c.objects.map(esc).join(' / ')).join('；') + '</p>' : ''}
+      ${h.unknown_list.length ? '<p class="mut">不知道的：' + h.unknown_list.map((g) => esc(g.question)).join('；') + '</p>' : ''}
+      <p class="mut">能力清单：${h.capabilities.length ? h.capabilities.map((s) => `<span class="chip">${esc(s.name)}</span>`).join(' ') : '暂无'}</p>
+    </div>
+    <div class="card"><h3>注意力与意识流（它在想什么，外显可见）</h3>
+      <p>当前焦点：<b>${esc(d.attention.topic || '（无）')}</b> · 焦点栈深 ${d.attention.stack?.length || 0} · 状态 ${d.attention.busy ? '<span class="badge warn">专注中（非紧急意图只排队）</span>' : '空闲'}</p>
+      <div class="row"><input type="text" id="att-topic" placeholder="设定焦点话题" style="flex:1;min-width:140px"><button class="act" id="att-set">设定焦点</button>
+      <button class="act" id="att-busy">${d.attention.busy ? '结束专注' : '进入专注'}</button></div>
+      ${d.focus_log.length ? '<table><tr><th>时间</th><th>动作</th><th>焦点</th></tr>' + d.focus_log.slice(0, 12).map((f) => `<tr><td class="mono">${esc(String(f.at || '').slice(5, 19).replace('T', ' '))}</td><td>${esc(f.action)}</td><td>${esc(f.topic || '（无）')}</td></tr>`).join('') + '</table>' : '<p class="mut">暂无意识流记录</p>'}
+    </div>
+  </div>
+  <div class="card" style="margin-top:12px"><h3>自我叙事（自传 · 巩固末步更新；无出处的段落会显式标「叙事加工」）</h3>
+    ${d.narrative ? '<pre style="background:#fbfcfe;color:var(--fg);border:1px solid var(--line)">' + esc(d.narrative) + '</pre>' : '<p class="mut">暂无自传——跑一次深巩固后生成。</p>'}
+  </div>
+  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr));margin-top:12px">
+    <div class="card"><h3>梦境 / 预演（沙盘推演，不是经历）</h3>
+      ${d.simulations.length ? d.simulations.slice(0, 8).map((s) => `<p><span class="badge warn">未验证 unverified</span> <b>${esc(s.subject)}</b><br><span class="mut">${esc(s.scenario)}</span><br><span class="mut">预案：${(s.plan || []).map(esc).join(' → ')}</span></p>`).join('') : '<p class="mut">暂无预演——夜间巩固会从预期记忆/开放环路里挑 1–2 件生成。</p>'}
+      <p class="mut">硬规则：预演独立存放，检索默认排除，巩固禁止把预演提炼成事实。</p>
+    </div>
+    <div class="card"><h3>灵感箱（联想产出 · 模板组合，质量待宿主模型增强）</h3>
+      ${d.ideas.length ? d.ideas.slice(0, 10).map((i) => `<div class="row" style="align-items:flex-start;margin:6px 0"><span style="flex:1">${i.starred ? '⭐ ' : ''}${esc(i.text)}<br><span class="mut mono">${esc(i.fact_a)} × ${esc(i.fact_b)} · generated_by=${esc(i.generated_by)}</span></span><button class="act" data-star="${esc(i.idea_id)}" data-on="${i.starred ? '0' : '1'}">${i.starred ? '取消收藏' : '收藏'}</button><button class="act" data-delidea="${esc(i.idea_id)}">删除</button></div>`).join('') : '<p class="mut">暂无灵感卡——夜间巩固会抽两条远距离事实组合。</p>'}
+    </div>
+  </div>`;
+  $('#att-set').addEventListener('click', async () => { await api('POST', '/api/attention/focus', { topic: $('#att-topic').value.trim() || null }); loadInner(); });
+  $('#att-busy').addEventListener('click', async () => { await api('POST', '/api/attention/busy', { busy: !d.attention.busy }); loadInner(); });
+  el.querySelectorAll('[data-star]').forEach((b) => b.addEventListener('click', async () => { await api('POST', '/api/ideas/' + encodeURIComponent(b.dataset.star) + '/star', { starred: b.dataset.on === '1' }); loadInner(); }));
+  el.querySelectorAll('[data-delidea]').forEach((b) => b.addEventListener('click', async () => { await api('POST', '/api/ideas/' + encodeURIComponent(b.dataset.delidea) + '/delete', {}); loadInner(); }));
+}
+
+/* ---------- 审计与安全 ---------- */
+async function loadSecurity() {
+  const el = $('#page-security');
+  const [audit, refs, sealed] = await Promise.all([api('GET', '/api/audit?limit=100'), api('GET', '/api/secret-refs'), api('GET', '/api/sealed')]);
+  el.innerHTML = `<div class="card"><h3>封存清单（全管线隔离中；封存不是删除，解封即恢复）</h3>
+    ${sealed.items.length ? '<table><tr><th>类型</th><th>对象</th><th>名称</th><th>封存时间</th><th></th></tr>' + sealed.items.map((s) => `<tr><td>${esc(s.kind)}</td><td class="mono">${esc(s.id)}</td><td>${esc(s.name || '')}</td><td class="mono">${esc(String(s.sealed_at || '').slice(0, 16).replace('T', ' '))}</td><td><button class="act" data-unseal="${esc(s.kind)}|${esc(s.id)}">解封</button></td></tr>`).join('') + '</table>' : '<p class="mut">暂无封存项——在记忆浏览页的事件/事实行、人物详情里可封存。</p>'}</div>
+  <div class="card" style="margin-top:12px"><h3>数据导出</h3>
+    <p class="mut">打包整个数据目录（纯文件，随时可迁移/销毁）。受控级在导出包中保持加密形态；面板令牌不在导出内。</p>
+    <a href="/api/export?token=${encodeURIComponent(TOKEN)}"><button class="act primary">下载数据导出（zip）</button></a></div>
+  <div class="card" style="margin-top:12px"><h3>秘密拦截记录（只有类别与指针，绝无值）</h3>
+    ${refs.items.length ? '<table><tr><th>指针</th><th>时间</th><th>类别</th><th>来源</th></tr>' + refs.items.map((r) => `<tr><td class="mono">${esc(r.ref_id)}</td><td class="mono">${esc(String(r.detected_at || '').slice(0, 19).replace('T', ' '))}</td><td>${esc((r.categories || []).join('、'))}</td><td>${esc(r.context || '')}</td></tr>`).join('') + '</table>' : '<p class="mut">暂无拦截记录</p>'}</div>
+  <div class="card" style="margin-top:12px"><h3>审计日志（最近 ${audit.items.length} / 共 ${audit.total} 条，只记元数据）</h3>
+    <table><tr><th>时间</th><th>动作</th><th>通道</th><th>详情</th></tr>
+    ${audit.items.map((a) => `<tr><td class="mono">${esc(String(a.ts || '').slice(0, 19).replace('T', ' '))}</td><td>${esc(a.action)}</td><td>${esc(a.actor || 'core')}</td><td class="mono">${esc(JSON.stringify(a).slice(0, 200))}</td></tr>`).join('')}</table></div>`;
+  el.querySelectorAll('[data-unseal]').forEach((b) => b.addEventListener('click', async () => {
+    const [kind, id] = b.dataset.unseal.split('|');
+    await api('POST', '/api/seal', { kind, id, sealed: false });
+    loadSecurity();
+  }));
+}
+
+loadOverview().catch((e) => { $('#page-overview').innerHTML = '<div class="card"><p class="err">加载失败：' + esc(e.message) + '</p></div>'; });
+</script>
+</body>
+</html>

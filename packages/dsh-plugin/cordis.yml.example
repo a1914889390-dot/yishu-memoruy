@@ -1,0 +1,51 @@
+# 忆枢插件加载示例：源码版 DeepSeek Harness 用 cordis.yml 覆盖层插入本地插件。
+# 用法（在 DSH 仓库根目录）：
+#   1) 把下面两处绝对路径改成你机器上的真实路径
+#   2) pnpm dsh web --patch ./cordis.yml
+# 启动日志里应出现：[yishu] 记忆本体已加载 / [yishu] 工具注册完成：6/6
+- insert:
+  - id: yishu-memory
+    # ⚠️ DSH 桌面版必须指向 dist 的编译产物（纯 JS）：桌面版 web boot 不转译 TS，
+    # 指向 src/yishu-memory.ts 会 import failed 并导致 DSH 拒绝启动（2026-11-05 真机实证）。
+    # 只有源码版 DSH（自带 TS 加载器）才可以改指 src/yishu-memory.ts。
+    name: '/absolute/path/to/yishu-phase1/packages/dsh-plugin/dist/yishu-memory.js'
+    config:
+      # 记忆数据目录（相对 DSH 进程工作目录，或写绝对路径）
+      dataDir: '/absolute/path/to/yishu-phase1/data'
+      # 参数文件（可省略，省略则用包内默认值 = 设计方案附录 D）
+      configPath: '/absolute/path/to/yishu-phase1/config.yaml'
+      # 是否经 systemPrompt 注入记忆简报 / 是否注册夜间巩固预览
+      injectBriefing: true
+      nightlyPreview: true
+      # QQ 器官（纯传输；记忆/人格只在 core）：不填 qqOwnerUin 则无人享主人权限
+      qqEnabled: true
+      qqOwnerUin: 'FILL_ME'  # 改成主人 QQ 号（主号）
+      qqSnowlumaConfigDir: 'D:\\SnowLuma\\config'
+      qqDryRun: true
+      qqProactiveDryRun: true
+      qqGroupPolicy: 'mention-only'
+      qqVisionMode: 'session-blocks'  # 识图：图片经宿主附件准入进会话（默认）；'off' = 不进会话
+      # 语音听（whisper 转写）：可省略——缺省按忆枢根目录 tools/ 布局找
+      # tools/whisper/whisper-cli.exe + tools/whisper/ggml-small.bin + tools/ffmpeg/ffmpeg.exe；
+      # 二进制是部署时单独下载的自包含程序，本机无需装 ffmpeg/python。
+      # QQ 语音真身是 SILK_V3，还需 SILK 解码脚本 tools/silk/decode-silk.cjs（参考实现在插件包
+      # tools-ref/ 下）+ 同目录 lib/（silk-wasm 的 index.cjs + silk.wasm），插件以 node 调用它。
+      # qqWhisperBin: 'D:\\yishu-phase1\\tools\\whisper\\whisper-cli.exe'
+      # qqWhisperModel: 'D:\\yishu-phase1\\tools\\whisper\\ggml-small.bin'
+      # qqFfmpegBin: 'D:\\yishu-phase1\\tools\\ffmpeg\\ffmpeg.exe'
+      # qqSilkDecodeScript: 'D:\\yishu-phase1\\tools\\silk\\decode-silk.cjs'
+      # 听觉二期（声音事件标注 + 声纹记账）：可省略——缺省找 tools/tagging/tag-cli.cjs 与
+      # tools/speaker/speaker-cli.cjs（参考实现在插件包 tools-ref/ 下，部署时拷入 tools/）；
+      # 两者都靠 tools/sherpa/node_modules/sherpa-onnx-node + 各自目录下的模型（标注：
+      # zipformer-small int8 onnx + class_labels_indices.csv；声纹：官方 CAM++ onnx，
+      # 必须用带 sherpa 元数据的官方版本文件，社区导出会让原生层致命退出）。缺任一自动降级。
+      # qqTagScript: 'D:\\yishu-phase1\\tools\\tagging\\tag-cli.cjs'
+      # qqSpeakerScript: 'D:\\yishu-phase1\\tools\\speaker\\speaker-cli.cjs'
+      # DSH 插件面板（只读观察窗）：优先挂宿主路由 /yishu（DSH 界面同源打开），
+      # 宿主无 webServer 时回退自起 127.0.0.1:18768。本体面板（18765）不受影响，两边看同一份记忆。
+      panel: true
+      panelPort: 18768
+      panelRoute: '/yishu'
+# 网页半边（侧栏「🧠 忆枢」入口）经插件 package.json 的 dsh.client 声明随上面这条挂载行自动加载
+# （client/client.js，exports["./client"]），无需单独一行；入口在个别版本不出现时，直接访问
+# 上面的面板地址即可，功能不缺。

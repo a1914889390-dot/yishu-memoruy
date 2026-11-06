@@ -1,0 +1,1 @@
+{"bin":{"yishu":"src/cli.js"},"description":"忆枢 · 类人记忆系统一期：框架无关的记忆本体（存储/扫描/门控/检索/巩固/好感度/审计）","engines":{"node":">=18"},"main":"src/index.js","name":"@yishu/core","private":true,"scripts":{"cli":"node src/cli.js"},"type":"module","version":"0.1.0"}

@@ -1,0 +1,1 @@
+{"description":"忆枢 MCP 服务（stdio，零依赖）：暴露 memory_write / memory_recall / memory_person / memory_persona / memory_consolidate","engines":{"node":">=18"},"main":"src/server.js","name":"@yishu/mcp-server","private":true,"scripts":{"start":"node src/server.js"},"type":"module","version":"0.1.0"}

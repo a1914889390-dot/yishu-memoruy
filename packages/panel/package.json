@@ -1,0 +1,1 @@
+{"description":"忆枢管理面板（本机 Web 工具，零依赖）：管理记忆本体、参数、巩固、器官注册表与审计","engines":{"node":">=18"},"main":"src/server.js","name":"@yishu/panel","private":true,"scripts":{"start":"node src/server.js"},"type":"module","version":"0.1.0"}

@@ -1,0 +1,226 @@
+// 参数元数据（设计附录 D）：每个可调参数的分组、默认值、可调范围与类型。
+// 面板参数页与保存校验共用这一份元数据；范围以附录 D 为准，默认值从 config.js 的 DEFAULTS 派生（不另抄一份）。
+// guardian 红线（never_store 等）不在元数据内——不是参数，不可调、不可破例（第 0 章）。
+import { DEFAULTS, deepMerge } from './config.js';
+
+export function getPath(obj, path) {
+  return path.split('.').reduce((o, k) => (o && typeof o === 'object' ? o[k] : undefined), obj);
+}
+export function setPath(obj, path, value) {
+  const keys = path.split('.');
+  let cur = obj;
+  for (let i = 0; i < keys.length - 1; i++) { if (!cur[keys[i]] || typeof cur[keys[i]] !== 'object') cur[keys[i]] = {}; cur = cur[keys[i]]; }
+  cur[keys[keys.length - 1]] = value;
+  return obj;
+}
+
+const N = (path, group, label, min, max, note) => ({ path, group, label, type: 'number', min, max, note: note || '' });
+const E = (path, group, label, options, note) => ({ path, group, label, type: 'enum', options, note: note || '' });
+const S = (path, group, label, note) => ({ path, group, label, type: 'string', note: note || '' });
+const B = (path, group, label, note) => ({ path, group, label, type: 'bool', note: note || '' });
+
+export const PARAM_META = [
+  // 门控（附录 D）
+  N('gate.write_threshold', '门控', '门控写入阈值', 0.45, 0.80, '调低记得多但噪声涨；调高更干净但可能漏记'),
+  N('gate.hold_threshold', '门控', '门控暂存阈值', 0.20, 0.50, '调低则情节流膨胀、巩固变慢；须低于写入阈值'),
+  N('gate.weights.novelty', '门控', '五维权重·新颖', 0, 0.40, '五维各项 0–0.40，总和须为 1'),
+  N('gate.weights.emphasis', '门控', '五维权重·强调', 0, 0.40, '五维各项 0–0.40，总和须为 1'),
+  N('gate.weights.recurrence', '门控', '五维权重·复现', 0, 0.40, '五维各项 0–0.40，总和须为 1'),
+  N('gate.weights.affect', '门控', '五维权重·情感', 0, 0.40, '调过高会让情绪化内容挤占事实记忆'),
+  N('gate.weights.task_relevance', '门控', '五维权重·任务相关', 0, 0.40, '五维各项 0–0.40，总和须为 1'),
+  // 衰减（附录 D）
+  N('decay.stability_days.episodic', '衰减', '稳定性 S·情节（天）', 7, 30, '调小忘得快，适合高频琐事场景'),
+  N('decay.stability_days.episodic_consolidated', '衰减', '稳定性 S·巩固后情节（天）', 30, 90, ''),
+  N('decay.stability_days.semantic', '衰减', '稳定性 S·语义（天）', 60, 365, ''),
+  N('decay.stability_days.procedural', '衰减', '稳定性 S·程序（天）', 60, 365, ''),
+  N('decay.stability_days.social', '衰减', '稳定性 S·社交（天）', 60, 365, '调太小，久未联系的人会被过早归档'),
+  N('decay.archive_below_strength', '衰减', '归档线（强度）', 0.10, 0.35, '调高归档更快、热检索更轻，但时点查询更常扑空'),
+  // 巩固（附录 D）
+  S('consolidation.schedule', '巩固', '深巩固时间（cron）', '任意 cron；改期前确认宿主在该时段在线'),
+  E('consolidation.mode', '巩固', '巩固模式', ['preview', 'auto'], 'auto 前须先在 preview 下跑稳（第 6 章）'),
+  E('consolidation.trigger_mode', '巩固', '巩固触发模式', ['dual', 'nightly_only'], '切回 nightly_only 后，长会话被压缩丢细节的风险回归'),
+  N('consolidation.pressure_threshold', '巩固', '压力触发阈值', 0.80, 0.95, '调低抢救更早但轻巩固更频繁；超过 95% 不建议'),
+  N('consolidation.pressure_rearm_below', '巩固', '压力再布防线', 0.50, 0.80, '须低于触发阈值至少 10 个百分点'),
+  // 检索（附录 D）
+  N('retrieval.context_budget_ratio', '检索', '注入预算（上下文占比）', 0.05, 0.30, '调高 recall 涨，但挤占当前任务上下文'),
+  N('retrieval.default_limit', '检索', '默认返回条数', 1, 100, '附录 D 未单列，工程参数'),
+  // 好感度（附录 D 续）
+  N('affinity.baseline', '好感度', '好感度中性基准', 40, 60, '基准即久不联系时的落点，勿轻易动'),
+  N('affinity.initial.important', '好感度', '初始值·重要人物', 0, 100, '新人初始过高会让提醒优先级失真'),
+  N('affinity.initial.known', '好感度', '初始值·熟人', 0, 100, ''),
+  N('affinity.initial.new', '好感度', '初始值·新人', 0, 100, ''),
+  N('affinity.event_cap', '好感度', '单事件封顶', 3, 15, '调大则一次争执就能把关系打穿，不像人'),
+  N('affinity.daily_cap', '好感度', '单日封顶', 5, 20, '与事件封顶配合，防单日刷分或暴跌'),
+  N('affinity.drift_per_week', '好感度', '无互动回落（分/周）', 0, 3, '设 0 则永不回落；过大则老朋友很快变路人'),
+  // 人格进化（本轮新增，人格系统一节；人格锁定区不在此列——同 guardian 红线，不可调）
+  B('persona.evolution_enabled', '人格', '进化总开关', '关闭=冻结进化：人格信号只攒进缓冲、不结算，特质不动'),
+  N('persona.evolution_rate', '人格', '基础进化速率', 0.01, 0.20, '位移=方向×强度×来源权重×本速率；调大变得快、也更容易被带偏'),
+  N('persona.single_signal_cap', '人格', '单信号位移上限', 0.002, 0.05, '单条信号再强也只磨这么多'),
+  N('persona.daily_shift_cap', '人格', '单特质单日总位移封顶', 0.002, 0.03, '人格是慢变量：封顶就是防一夜变性'),
+  N('persona.source_cap_per_day', '人格', '单一来源单日贡献封顶', 0.001, 0.02, '防单一来源（某个人/某个站）塑形；主人通道不受此限'),
+  N('persona.regression_step', '人格', '无信号回归步长（每次结算）', 0, 0.01, '长期没信号的特质向基线挪一小步；留痕不全退，设 0 则不回归'),
+  N('persona.high_affinity_threshold', '人格', '高好感人物界定（好感度）', 50, 95, '好感度达到此值的人物，其聊天信号权重按高好感档计'),
+  N('persona.facet_max_modulation', '人格', '关系面最大调制幅度', 0.05, 0.40, '对每个人的表现与全局底色的最大偏离；调大更"见人说人话"'),
+  N('persona.source_weights.owner_chat', '人格', '信号权重·主人对话', 0.5, 1.0, '主人的话最重，固定为最高档'),
+  N('persona.source_weights.master_feedback', '人格', '信号权重·主人显式反馈', 0.5, 1.0, '主人直接纠正/表扬，与主人对话同档'),
+  N('persona.source_weights.person_high_affinity', '人格', '信号权重·高好感人物聊天', 0.1, 0.8, ''),
+  N('persona.source_weights.person', '人格', '信号权重·普通人物聊天', 0.05, 0.5, ''),
+  N('persona.source_weights.browse', '人格', '信号权重·浏览内容', 0.02, 0.3, '网页/贴吧/社区/短视频是最弱信号：算法投喂不等于真实人生'),
+  // 晋升与图谱（附录 D）
+  N('promotion.recurrence_required', '晋升与图谱', '技能晋升复现次数', 1, 5, '调为 1 会把运气当经验；调太高则技能沉淀太慢（二期机制用）'),
+  N('graph.diffusion_hops', '晋升与图谱', '图扩散跳数', 1, 3, '3 跳关联更广，噪声与延迟同步上升（二期机制用）'),
+  // 器官（附录 D 续）
+  N('organs.heartbeat_missed_limit', '器官', '器官心跳缺失上限（次）', 1, 10, '调小报警更灵敏，也更容易误报'),
+  // 事件优先级（设计 10.5 节，一期口径：只排序不抢占；红线——P0 只许内部安全白名单类型、器官上限钳制——不在参数内）
+  B('event_priority.enabled', '事件优先级', '优先级总开关', '关闭=优先队列退化为 FIFO 先来后到；优先级只管处理顺序，不管门控分数、保密分级与授权'),
+  N('event_priority.aging_hours_per_level', '事件优先级', '老化上浮间隔（小时/级）', 1, 168, '低优事件每等待这么久上浮一级，封顶 P1、永不自动变 P0（防饿死）'),
+  N('event_priority.p0_dedupe_window_min', '事件优先级', 'P0 去重窗（分钟）', 1, 120, '同来源同类 P0 在窗内合并计数、不重复入队，防告警风暴刷屏'),
+  N('event_priority.high_ratio_alert', '事件优先级', '高优占比报警线（P0+P1，滚动 7 天）', 0.05, 1, '占比超此线总览出通胀警告：什么都标高优等于没有高优'),
+  // 面板（本期新增工程参数）
+  N('panel.port', '面板', '管理面板端口', 1024, 65535, '面板只绑定 127.0.0.1；改后需重启面板生效'),
+  // 守护中可调的两项（附录 D 续标注为可调参数；其余 guardian 项是红线，不在此列）
+  N('guardian.controlled_mask_keep_last', '守护（可调项）', '受控级脱敏保留末几位', 0, 8, '默认掩码（末 4 位）；默认明文等于把秘密交给模型'),
+  N('guardian.audit_retention_days', '守护（可调项）', '审计保留期（天）', 30, 730, '太短查不到旧账'),
+  // 心情（本轮新增，状态层）：快变量，小时级
+  N('mood.half_life_hours', '心情', '心情半衰期（小时）', 1, 72, '无新事件时心情向基线衰减一半的时间；实际速率再受人格 stability 调制'),
+  N('mood.baseline_valence', '心情', '心情基线效价', -0.5, 0.8, '心情的"出厂天气"，事件推离后向此回归'),
+  N('mood.baseline_energy', '心情', '心情基线精力', 0, 1, ''),
+  N('mood.event_gain', '心情', '事件情感汇入增益', 0, 1, '调大情绪更易被事件牵动；0 则心情只随时间回归'),
+  N('mood.bias_strength', '心情', '检索偏置默认强度', 0, 0.2, '只调排序、绝不过滤，命中带 biased 标记；设 0 即关闭'),
+  // 世界观（本轮新增，状态层）
+  N('worldview.candidate_min_evidence', '世界观', '候选信念晋升所需证据数', 1, 5, '候选信念先攒证据，达标且无张力才在结算时晋升'),
+  B('worldview.auto_promote', '世界观', '结算自动晋升达标候选', '关则候选只报告不晋升，等主人裁决'),
+  // 社交扩展（本轮新增）
+  N('social.trust_loss_multiplier', '社交', '信任负向扣减倍率', 1, 3, '信任跌得比涨得快：负向变动先乘此倍率；1 则对称'),
+  B('social.seal_freeze_affinity', '社交', '封存连带冻结好感度', '人物封存时其好感度同步冻结，解封时恢复封存前状态'),
+  // 驱动（本轮新增：主动性/预期记忆）
+  N('drive.loop_tension_per_day', '驱动', '开放环路张力日增速', 0.01, 0.5, '没做完的事越拖越惦记；调大主动性更急切'),
+  N('drive.intention_threshold', '驱动', '意图生成阈值（驱动值）', 0.3, 0.95, '驱动值过此线才生成意图；调低更主动、也更打扰'),
+  N('drive.daily_interrupt_cap', '驱动', '每日打扰上限（意图数）', 0, 20, 'ask/report 类意图每日放行上限，超出只排队'),
+  N('drive.quiet_hours.start', '驱动', '安静时段起（本地时）', 0, 23, '安静时段内对外意图只排队不放行'),
+  N('drive.quiet_hours.end', '驱动', '安静时段止（本地时）', 0, 23, '起止相同视为不安静时段'),
+  E('drive.authz.outbound', '驱动', '授权·对外发送', ['ask', 'report', 'direct'], '对外发消息/联系他人：默认 ask（先问再做），红线倾向不要改 direct'),
+  E('drive.authz.self_organize', '驱动', '授权·本机整理', ['ask', 'report', 'direct'], '整理记忆、生成报告等本机事务'),
+  E('drive.authz.learn', '驱动', '授权·主动学习', ['ask', 'report', 'direct'], '执行学习队列的意图'),
+  E('drive.authz.internal', '驱动', '授权·纯内部', ['ask', 'report', 'direct'], '不产生外部可见动作的内部意图'),
+  // 学习（本轮新增）
+  N('learning.daily_budget', '学习', '每日学习沉淀预算（条）', 0, 100, '记账口径：当日沉淀条数用尽后拒绝新的 ingest'),
+  N('learning.source_confidence.owner', '学习', '来源置信·主人材料', 0.9, 1, '主人给的材料，初始置信最高'),
+  N('learning.source_confidence.authoritative', '学习', '来源置信·权威来源', 0.5, 0.95, '权威文档/书籍'),
+  N('learning.source_confidence.community', '学习', '来源置信·社区来源', 0.1, 0.6, '社区/贴吧/短视频只作线索，初始置信最低'),
+  // 元认知（本轮新增）
+  N('meta.intuition_min_samples', '元认知', '直觉建议最小样本数', 1, 20, '校准样本不足时元认知不给直觉权重建议'),
+  // 夜间流水线后段（本轮新增；顺序固定，开关只决定是否执行）
+  B('consolidation.night_pipeline.worldview', '巩固', '夜间流水线·世界观结算', '人格结算之后执行：候选信念晋升判定与张力巡检'),
+  B('consolidation.night_pipeline.learning', '巩固', '夜间流水线·学习沉淀', '高置信语义候选晋升为事实（仍过秘密扫描）'),
+  B('consolidation.night_pipeline.dreams', '巩固', '夜间流水线·梦境预演', '从预期记忆/开放环路生成预演，独立命名空间、永不入事实'),
+  B('consolidation.night_pipeline.narrative', '巩固', '夜间流水线·自我叙事更新', '重写 narrative.md（自传），每段带出处或「叙事加工」标记'),
+  B('consolidation.night_pipeline.ideation', '巩固', '夜间流水线·联想产出', '抽两条远距离事实组合成灵感卡进灵感箱'),
+].map((m) => ({ ...m, def: getPath(DEFAULTS, m.path) }));
+
+const META_BY_PATH = new Map(PARAM_META.map((m) => [m.path, m]));
+
+// 三档预设：均衡 = 附录 D 默认值（即 DEFAULTS）；保守/激进只动下表所列键，全部落在附录 D 范围内。
+export const PRESETS = {
+  balanced: null, // 特殊处理：回到 DEFAULTS
+  conservative: {
+    'gate.write_threshold': 0.70, 'gate.hold_threshold': 0.45,
+    'decay.stability_days.episodic': 21, 'decay.stability_days.episodic_consolidated': 60,
+    'decay.stability_days.semantic': 180, 'decay.stability_days.procedural': 240, 'decay.stability_days.social': 120,
+    'decay.archive_below_strength': 0.15,
+    'consolidation.pressure_threshold': 0.85, 'consolidation.pressure_rearm_below': 0.65,
+    'retrieval.context_budget_ratio': 0.10,
+    'affinity.event_cap': 5, 'affinity.daily_cap': 8,
+  },
+  aggressive: {
+    'gate.write_threshold': 0.50, 'gate.hold_threshold': 0.25,
+    'decay.stability_days.episodic': 10, 'decay.stability_days.episodic_consolidated': 30,
+    'decay.stability_days.semantic': 90, 'decay.stability_days.procedural': 120, 'decay.stability_days.social': 60,
+    'decay.archive_below_strength': 0.30,
+    'consolidation.pressure_threshold': 0.95, 'consolidation.pressure_rearm_below': 0.75,
+    'retrieval.context_budget_ratio': 0.25,
+    'affinity.event_cap': 12, 'affinity.daily_cap': 18, 'affinity.drift_per_week': 2,
+  },
+};
+export const PRESET_LABELS = { balanced: '均衡（文档默认）', conservative: '保守', aggressive: '激进' };
+
+export function presetUpdates(name) {
+  if (name === 'balanced') {
+    const out = {};
+    for (const m of PARAM_META) out[m.path] = structuredClone(m.def);
+    return out;
+  }
+  return PRESETS[name] ? { ...PRESETS[name] } : null;
+}
+
+// 校验一组 {path: value} 更新（针对合并后的整体做跨字段校验）。返回 {ok, errors:[{path,error}], merged}
+export function validateUpdates(currentCfg, updates) {
+  const errors = [];
+  const merged = structuredClone(currentCfg);
+  for (const [path, raw] of Object.entries(updates || {})) {
+    const meta = META_BY_PATH.get(path);
+    if (!meta) { errors.push({ path, error: '未知或不可调参数（guardian 红线不在可调之列）' }); continue; }
+    let v = raw;
+    if (meta.type === 'number') {
+      v = typeof raw === 'number' ? raw : Number(raw);
+      if (!Number.isFinite(v)) { errors.push({ path, error: `须为数字，收到：${JSON.stringify(raw)}` }); continue; }
+      if (v < meta.min || v > meta.max) { errors.push({ path, error: `超出可调范围 ${meta.min}–${meta.max}（附录 D），收到 ${v}` }); continue; }
+    } else if (meta.type === 'bool') {
+      if (typeof raw === 'boolean') v = raw;
+      else if (raw === 'true') v = true;
+      else if (raw === 'false') v = false;
+      else { errors.push({ path, error: `须为 true/false，收到：${JSON.stringify(raw)}` }); continue; }
+    } else if (meta.type === 'enum') {
+      if (!meta.options.includes(v)) { errors.push({ path, error: `只能取 ${meta.options.join(' / ')}，收到：${JSON.stringify(raw)}` }); continue; }
+    } else if (meta.type === 'string') {
+      v = String(raw ?? '').trim();
+      if (!v) { errors.push({ path, error: '不能为空' }); continue; }
+    }
+    setPath(merged, path, v);
+  }
+  if (!errors.length) {
+    // 跨字段：五维权重总和须为 1；暂存阈值须低于写入阈值；再布防线须低于压力阈值至少 0.10
+    const w = merged.gate.weights;
+    const sum = w.novelty + w.emphasis + w.recurrence + w.affect + w.task_relevance;
+    if (Math.abs(sum - 1) > 1e-6) errors.push({ path: 'gate.weights', error: `五维权重总和须为 1，当前 ${Math.round(sum * 1000) / 1000}` });
+    if (!(merged.gate.hold_threshold < merged.gate.write_threshold)) errors.push({ path: 'gate.hold_threshold', error: '暂存阈值须低于写入阈值' });
+    if (!(merged.consolidation.pressure_rearm_below <= merged.consolidation.pressure_threshold - 0.10 + 1e-9)) {
+      errors.push({ path: 'consolidation.pressure_rearm_below', error: '再布防线须低于压力触发阈值至少 10 个百分点' });
+    }
+  }
+  return { ok: errors.length === 0, errors, merged };
+}
+
+// 把完整配置序列化回 config.yaml 形态（本项目 YAML 子集：两级映射 + 行内流式集合）。
+export function serializeConfig(cfg) {
+  const scalar = (v) => {
+    if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+    const s = String(v ?? '');
+    const needQuote = s === '' || /[:#*\[\]{},']/.test(s) || /^-?\d+(\.\d+)?$/.test(s) || ['true', 'false', 'null', '~'].includes(s);
+    return needQuote ? `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"` : s;
+  };
+  const flow = (v) => {
+    if (Array.isArray(v)) return `[${v.map(scalar).join(', ')}]`;
+    if (v && typeof v === 'object') return `{${Object.entries(v).map(([k, x]) => `${k}: ${flow(x)}`).join(', ')}}`;
+    return scalar(v);
+  };
+  const order = ['gate', 'decay', 'consolidation', 'retrieval', 'affinity', 'persona', 'mood', 'worldview', 'social', 'drive', 'learning', 'meta', 'promotion', 'graph', 'organs', 'event_priority', 'panel', 'guardian'];
+  const L = [];
+  L.push('# 忆枢 · 类人记忆系统 一期（MVP）配置');
+  L.push('# 参数默认值与《类人记忆系统设计方案》附录 C / 附录 D 一致；本文件由 core/管理面板写回（键序固定，注释以本头为准）。');
+  L.push('# 第 0 章红线（guardian.never_store 等）不是参数，不可调、不可破例。');
+  L.push('');
+  for (const g of order) {
+    if (!cfg[g]) continue;
+    L.push(`${g}:`);
+    for (const [k, v] of Object.entries(cfg[g])) {
+      if (v && typeof v === 'object' && !Array.isArray(v)) L.push(`  ${k}: ${flow(v)}`);
+      else L.push(`  ${k}: ${flow(v)}`);
+    }
+    L.push('');
+  }
+  for (const g of Object.keys(cfg)) if (!order.includes(g)) L.push(`${g}: ${flow(cfg[g])}`);
+  return L.join('\n');
+}
+
+export { deepMerge };

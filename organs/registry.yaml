@@ -1,0 +1,161 @@
+# 忆枢器官注册表（设计第 10.3 节）：每个器官一张卡。
+# 加装新器官三步：① 在此加一条 → ② 放好适配器（MCP 服务 / DSH 插件 / 本体模块）→ ③ 在管理面板「插件」页启用。
+# status: not_installed（待接入）/ installed（已装未启用）/ active（启用中）/ disabled（已停用）；enabled 为启停开关，与 status 联动写回。
+# max_priority（设计 10.5 节）：该器官事件的优先级上限，写入信封时钳制；逐条理由写在各器官条目内。P0 只许内部安全事件，任何器官不可为 P0；浏览来源恒 P3（不在注册表内，属来源类别）。
+organs:
+  eye:
+    name: 眼睛
+    kind: 感知
+    status: not_installed
+    enabled: false
+    version: 0.0.0
+    publishes: [vision.scene, vision.ocr, vision.face]
+    subscribes: []
+    privacy_level: controlled
+    # max_priority=P1：看见危险画面/重要场景要能插队示警，但感知只负责发现、不做处置，故最高 P1
+    max_priority: P1
+    access: plugin
+    notes: "摄像头/截屏/图片理解；原图只存引用与哈希。项目阶段：调研与感知、验收读图。第一批接入优先级。"
+  ear:
+    name: 耳朵
+    kind: 感知
+    status: not_installed
+    enabled: false
+    version: 0.0.0
+    publishes: [audio.transcript, audio.speaker, affect.cue]
+    subscribes: []
+    privacy_level: controlled
+    # max_priority=P1：呼救与主人喊话必须优先被听见，故最高 P1
+    max_priority: P1
+    access: plugin
+    notes: "麦克风/语音转写；语气是情感标记的一手来源。项目阶段：调研访谈与会议。第一批接入优先级。"
+  nose:
+    name: 鼻子
+    kind: 感知
+    status: not_installed
+    enabled: false
+    version: 0.0.0
+    publishes: [anomaly.smell]
+    subscribes: []
+    privacy_level: public
+    # max_priority=P1：异常嗅探天生为报警而设，闻到不对要能插队，故最高 P1
+    max_priority: P1
+    access: module
+    notes: "日志与依赖服务的异常嗅探：闻到不对先报警。项目阶段：全程环境监控。第三批接入优先级。"
+  tongue:
+    name: 舌头
+    kind: 感知
+    status: not_installed
+    enabled: false
+    version: 0.0.0
+    publishes: [probe.result]
+    subscribes: []
+    privacy_level: public
+    # max_priority=P2：试探结果不紧急，等常规处理即可，不必插队
+    max_priority: P2
+    access: module
+    notes: "沙盒试运行/小流量试探：先小口尝，跑通才允许全量。试探流量比例见注册表外参数。项目阶段：试探与验证。第二批接入优先级。"
+  skin:
+    name: 皮肤
+    kind: 感知
+    status: not_installed
+    enabled: false
+    version: 0.0.0
+    publishes: [somatic.load, somatic.pain]
+    subscribes: []
+    privacy_level: public
+    # max_priority=P1：痛觉信号必须能插队示警（过载先喊疼再处理），故最高 P1
+    max_priority: P1
+    access: module
+    notes: "延迟/负载/错误率等体感信号，痛觉阈值报警。项目阶段：试探与验证、运行监控。第二批接入优先级。"
+  vestibular:
+    name: 前庭与本体感
+    kind: 感知
+    status: not_installed
+    enabled: false
+    version: 0.0.0
+    publishes: [position.state, task.coordinate]
+    subscribes: []
+    privacy_level: public
+    # max_priority=P2：定位与任务坐标是背景状态信息，持续更新、不抢占前台
+    max_priority: P2
+    access: module
+    notes: "我在哪台设备、哪个项目、进行到哪一步；迷路与重复劳动多半是这个器官缺失。第二批接入优先级。"
+  head_neck:
+    name: 头颈
+    kind: 表达行动
+    status: not_installed
+    enabled: false
+    version: 0.0.0
+    publishes: [attention.ack]
+    subscribes: [attention.intent]
+    privacy_level: public
+    # max_priority=P2：注意力回执只是确认信号，常规级即可
+    max_priority: P2
+    access: plugin
+    notes: "注意力转向：把眼耳转向当前说话人或任务焦点，回执写明当前注视目标。项目阶段：沟通与协作。第三批接入优先级。"
+  face:
+    name: 脸
+    kind: 表达行动
+    status: not_installed
+    enabled: false
+    version: 0.0.0
+    publishes: [expression.ack]
+    subscribes: [expression.intent]
+    privacy_level: public
+    # max_priority=P2：状态表达的回执不紧急，常规级
+    max_priority: P2
+    access: plugin
+    notes: "头像表情/状态指示：忙碌、疑惑、完成等状态对外可见；只表达系统状态，不伪装人类情绪。对外器官，默认只拿公开级。第三批接入优先级。"
+  mouth:
+    name: 嘴
+    kind: 表达行动
+    status: not_installed
+    enabled: false
+    version: 0.0.0
+    publishes: [speech.ack]
+    subscribes: [speech.intent]
+    privacy_level: public
+    # max_priority=P2：播报回执常规级；要播什么的优先级由意图（speech.intent）决定，不由嘴自抬
+    max_priority: P2
+    access: plugin
+    notes: "语音合成/主动播报：回复、提醒与纪念日；回执含已播报/被打断。对外器官，默认只拿公开级。第一批接入优先级。"
+  torso:
+    name: 躯干
+    kind: 表达行动
+    status: not_installed
+    enabled: false
+    version: 0.0.0
+    publishes: [load.state]
+    subscribes: [load.intent]
+    privacy_level: public
+    # max_priority=P2：负载姿态常规上报；真过载由皮肤的痛觉走 P1，不靠躯干自抬
+    max_priority: P2
+    access: module
+    notes: "承重与姿态：并行任务槽位与负载姿态；过载时先改姿态示警，不硬撑到崩。项目阶段：执行与交付。第三批接入优先级。"
+  hand:
+    name: 手
+    kind: 表达行动
+    status: active
+    enabled: true
+    version: 0.1.0
+    publishes: [action.result]
+    subscribes: [action.intent]
+    privacy_level: controlled
+    # max_priority=P2：动作结果常规级；主人经手的消息在信封层按"主人消息"缺省定 P1，不靠器官自抬
+    max_priority: P2
+    access: mcp
+    notes: "工具调用/文件操作/设备控制。当前形态：键盘即手的前身——对话与 CLI/MCP 写入都经手的通道（core.writeEvent）。项目阶段：执行与交付主力。第一批，已接入。"
+  foot:
+    name: 脚
+    kind: 表达行动
+    status: not_installed
+    enabled: false
+    version: 0.0.0
+    publishes: [move.arrived]
+    subscribes: [move.intent]
+    privacy_level: public
+    # max_priority=P2：到达回执是行程记录，常规级
+    max_priority: P2
+    access: plugin
+    notes: "移动底盘/跨设备迁移/定时巡检位移：回执含到达位置与耗时，行程入情节流。项目阶段：执行与交付。第三批接入优先级。"

@@ -1,0 +1,112 @@
+# 忆枢 · 类人记忆系统 一期（MVP）配置
+# 参数默认值与《类人记忆系统设计方案》附录 C / 附录 D 完全一致。
+# 改参只改本文件；第 0 章红线（guardian.never_store 等）不是参数，不可调、不可破例。
+
+gate:
+  write_threshold: 0.475       # 门控写入阈值（附录 D：0.45-0.80）；2026-11-05 校准值，见 CALIBRATION.md
+  hold_threshold: 0.325        # 门控暂存阈值（附录 D：0.20-0.50），低于此丢弃；2026-11-05 校准值
+  weights: {novelty: 0.35, emphasis: 0.25, recurrence: 0.05, affect: 0.1, task_relevance: 0.25}
+
+decay:
+  stability_days: {episodic: 14, episodic_consolidated: 45, semantic: 120, procedural: 180, social: 90}
+  archive_below_strength: 0.20 # 强度跌破此线归档（不删除）
+
+consolidation:
+  schedule: "0 3 * * *"        # 每日 03:00 深巩固
+  mode: preview                # preview（先预览后落盘）/ auto（一期默认 preview）
+  trigger_mode: dual           # dual 双触发 / nightly_only 纯夜间（v1.2 新增默认）
+  pressure_threshold: 0.90     # 压力触发阈值（v1.2 新增默认，0.80-0.95）
+  pressure_rearm_below: 0.70   # 回差再布防线（v1.2 新增默认，须低于阈值至少 10 个百分点）
+  night_pipeline:              # 夜间流水线后段步骤开关（顺序固定：深巩固→世界观结算→学习沉淀→梦境预演→叙事更新→联想）
+    worldview: true
+    learning: true
+    dreams: true
+    narrative: true
+    ideation: true
+
+retrieval:
+  context_budget_ratio: 0.15   # 注入预算：不超过上下文 15%（v1.1 新增默认）
+  default_limit: 10
+
+affinity:
+  baseline: 50                 # 中性基准，长期无互动向此回落
+  initial: {important: 60, known: 50, new: 40}
+  event_cap: 8                 # 单事件增减封顶（绝对值）
+  daily_cap: 12                # 单日累计封顶（绝对值）
+  drift_per_week: 1            # 无互动时每周回落分值
+
+promotion:
+  recurrence_required: 2       # 技能晋升复现次数（二期晋升机制用，一期先登记）
+
+graph:
+  diffusion_hops: 2            # 图扩散跳数（二期用，一期先登记）
+
+organs:
+  enabled: [eye, ear, nose, tongue, skin, vestibular, head_neck, face, mouth, hand, torso, foot]
+  heartbeat_missed_limit: 3
+
+panel:
+  port: 18765                  # 管理面板端口（只绑定 127.0.0.1；令牌在数据目录 panel.token 或环境变量 YISHU_PANEL_TOKEN）
+
+mood:                          # 心情（状态层，快变量）：{valence 效价, energy 精力} 双轴
+  half_life_hours: 12          # 向基线回归的半衰期（小时）；实际速率受人格 stability 调制（高=回得快）
+  baseline_valence: 0.15       # 效价基线（微正）
+  baseline_energy: 0.55        # 精力基线
+  event_gain: 0.6              # 事件 affect 汇入时的增益系数
+  bias_strength: 0.05          # 检索心情偏置默认强度：只调排序、结果带 biased 标记，绝不过滤
+
+worldview:                     # 世界观（信念层，与事实层物理分开存放：beliefs.jsonl）
+  candidate_min_evidence: 2    # 候选信念自动晋升所需的证据条数
+  auto_promote: true           # 证据达标时夜间结算自动晋升（false = 只等主人确认）
+
+social:                        # 社交层扩展
+  trust_loss_multiplier: 1.5   # 信任非对称：负向变更扣减倍率（正向不变）
+  seal_freeze_affinity: true   # 人物封存时连带冻结其好感度
+
+drive:                         # 主动性（驱动层）
+  loop_tension_per_day: 0.15   # 开放环路张力每日增长
+  intention_threshold: 0.6     # 驱动值过阈生成意图
+  daily_interrupt_cap: 5       # 每日可打扰次数上限（ask 类意图）
+  quiet_hours: {start: 23, end: 8}   # 安静时段（本地小时；start>end 表示跨午夜）
+  authz:                       # 意图授权三级：direct 直接做 / report 做完报备 / ask 先问主人
+    outbound: ask              # 对外发送类：一律 ask（默认值即红线口径，不建议放宽）
+    self_organize: report      # 本机整理类：report
+    learn: report              # 学习类：report
+    internal: direct           # 纯内部：direct
+
+learning:                      # 主动学习（本体只做队列/沉淀/验收记账；抓取与理解由宿主/器官执行）
+  daily_budget: 20             # 每日沉淀条数预算
+  source_confidence: {owner: 1.0, authoritative: 0.8, community: 0.4}  # 来源分级 → 初始置信
+
+meta:                          # 加工与监控层
+  intuition_min_samples: 5     # 直觉校准样本少于此数时，元认知只建议参考、不给权重结论
+
+event_priority:                # 事件优先级（总线层，设计 10.5 节；一期只排序、不抢占）
+  enabled: true                # 总开关；关闭 = 优先队列退化为 FIFO 先来后到
+  aging_hours_per_level: 24    # 低优事件每等待 24h 老化上浮一级，封顶 P1、永不自动变 P0（防饿死）
+  p0_dedupe_window_min: 10     # 同来源同类 P0 在 10 分钟内合并计数，不重复入队
+  high_ratio_alert: 0.20       # 滚动 7 天 P0+P1 占比超 20% → 总览通胀警告（进程内近似计数）
+  # 红线（不是参数）：P0 只许内部安全白名单类型产生，外部声称 P0 一律钳到来源器官的 max_priority；
+  # 优先级只管处理顺序——不管门控分数、不管保密分级、不绕授权与安静时段，插队 ≠ 免检。
+
+persona:
+  evolution_enabled: true      # 进化总开关；冻结时信号只攒不结算
+  evolution_rate: 0.05         # 基础进化速率：位移 = 方向 × 强度 × 来源权重 × 本速率
+  single_signal_cap: 0.02      # 单条信号位移上限
+  daily_shift_cap: 0.01        # 单特质单日总位移封顶（人格是慢变量，防一夜变性）
+  source_cap_per_day: 0.006    # 单一来源单日贡献封顶（主人通道不受此限）
+  regression_step: 0.002       # 无信号特质每次结算向基线回归的步长（留痕不全退）
+  high_affinity_threshold: 70  # 好感度达到此值的人物按"高好感人物"权重计信号
+  facet_max_modulation: 0.25   # 关系面对全局特质的最大调制幅度
+  source_weights: {owner_chat: 1.0, master_feedback: 1.0, person_high_affinity: 0.5, person: 0.25, browse: 0.1}
+
+# 第 0 章守护规则 —— 红线，不是参数：以下各项不可调、不可破例
+guardian:
+  never_store: [password, api_key, token, otp, private_key, bank_card, id_number]
+  secret_scan: [pattern_lib, regex]   # 设计为三层（模式库/正则/模型复核）；一期实现前两层，模型复核留接口
+  pointer_only_for_secrets: true      # 绝密只记存放指针，不记值
+  controlled_encrypted: true          # 受控级加密落盘（vault 区）
+  controlled_mask_keep_last: 4        # 受控级脱敏：默认掩码保留末 4 位（本版新增默认）
+  owner_channel_only: true            # 读取与导出只认主人授权通道
+  inference_must_label: true          # 推断性内容必须标注为推断
+  audit_retention_days: 180           # 审计保留期（本版新增默认）
