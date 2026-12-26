@@ -223,13 +223,13 @@ async function renderBrowseBody() {
     const r = await api('GET', `/api/events?limit=80&q=${q}&person=${person}`);
     body.innerHTML = `<p class="mut">共 ${r.total} 条（时间倒序）。受控级显示的是落盘脱敏形态；原文只在 vault 里，点「显示原文」解封并留审计。</p>` +
       '<table><tr><th>时间</th><th>摘要</th><th>人物/项目</th><th>分级</th><th>门控</th><th></th></tr>' +
-      r.items.map((e) => `<tr><td class="mono">${esc(String(e.event_at || '').slice(0, 16).replace('T', ' '))}</td><td>${esc(e.summary)}</td><td>${esc((e.actors || []).join('、'))}${e.project ? ' · ' + esc(e.project) : ''}</td><td>${levelBadge(e.level)}</td><td class="mono">${e.gate ? e.gate.score + ' / ' + esc(e.gate.status) : ''}</td><td class="row">${e.level === 'controlled' ? `<button class="act" onclick="reveal('${esc(e.event_id)}','事件 ${esc(e.event_id)}')">显示原文</button>` : ''}<button class="act" onclick="sealItem('event','${esc(e.event_id)}')">封存</button></td></tr>`).join('') + '</table>';
+      r.items.map((e) => `<tr><td class="mono">${esc(String(e.event_at || '').slice(0, 16).replace('T', ' '))}</td><td>${esc(e.summary)}</td><td>${esc((e.actors || []).join('、'))}${e.project ? ' · ' + esc(e.project) : ''}</td><td>${levelBadge(e.level)}</td><td class="mono">${e.gate ? e.gate.score + ' / ' + esc(e.gate.status) : ''}</td><td class="row">${e.level === 'controlled' ? `<button class="act" onclick="reveal('${esc(e.event_id)}','事件 ${esc(e.event_id)}')">显示原文</button>` : ''}<button class="act" onclick="sealItem('event','${esc(e.event_id)}')">封存</button><button class="act" onclick="forgetItem('event','${esc(e.event_id)}')">遗忘</button></td></tr>`).join('') + '</table>';
   } else if (browseTab === 'facts') {
     const r = await api('GET', `/api/facts?status=all&q=${q}`);
     const badge = (s) => s === 'valid' ? '<span class="badge ok">有效</span>' : s === 'expired' ? '<span class="badge warn">已过期</span>' : '<span class="badge bad">被取代</span>';
     body.innerHTML = `<p class="mut">共 ${r.total} 条。旧事实关区间而非删除，时点查询仍可达。</p>` +
       '<table><tr><th>事实</th><th>有效区间</th><th>状态</th><th>强度</th><th>出处</th><th></th></tr>' +
-      r.items.map((f) => `<tr><td><b>${esc(f.subject)}</b>｜${esc(f.predicate)}｜${esc(f.object)}${f.summary ? '<br><span class="mut">' + esc(f.summary) + '</span>' : ''}</td><td class="mono">${esc(f.valid_from || '')} → ${esc(f.valid_to || '今')}</td><td>${badge(f.status)}${f.superseded_by ? '<br><span class="mut">→ ' + esc(f.superseded_by) + '</span>' : ''}</td><td>${f.strength_now}</td><td class="mono">${esc((f.sources || []).join('、'))}</td><td class="row">${/\*\*\*/.test(f.object || '') ? `<button class="act" onclick="reveal('${esc(f.fact_id)}','事实 ${esc(f.fact_id)}')">显示原文</button>` : ''}<button class="act" onclick="sealItem('fact','${esc(f.fact_id)}')">封存</button></td></tr>`).join('') + '</table>';
+      r.items.map((f) => `<tr><td><b>${esc(f.subject)}</b>｜${esc(f.predicate)}｜${esc(f.object)}${f.summary ? '<br><span class="mut">' + esc(f.summary) + '</span>' : ''}</td><td class="mono">${esc(f.valid_from || '')} → ${esc(f.valid_to || '今')}</td><td>${badge(f.status)}${f.superseded_by ? '<br><span class="mut">→ ' + esc(f.superseded_by) + '</span>' : ''}</td><td>${f.strength_now}</td><td class="mono">${esc((f.sources || []).join('、'))}</td><td class="row">${/\*\*\*/.test(f.object || '') ? `<button class="act" onclick="reveal('${esc(f.fact_id)}','事实 ${esc(f.fact_id)}')">显示原文</button>` : ''}<button class="act" onclick="sealItem('fact','${esc(f.fact_id)}')">封存</button><button class="act" onclick="forgetItem('fact','${esc(f.fact_id)}')">遗忘</button></td></tr>`).join('') + '</table>';
   } else if (browseTab === 'people') {
     const r = await api('GET', '/api/people');
     body.innerHTML = '<table><tr><th>人物</th><th>关系/层级</th><th>好感度</th><th>最近互动</th><th></th></tr>' +
@@ -265,6 +265,14 @@ async function sealItem(kind, id) {
   alert('已封存并记审计。');
   renderBrowseBody();
 }
+async function forgetItem(kind, id) {
+  // 一键遗忘（P3 #14 / A24）：真删除，与封存不同——不可恢复，连带落点
+  // 一并清除，只留一条不含内容的墓碑记账。二次确认必须把代价说清。
+  if (!confirm('⚠️ 遗忘这条' + ({ event: '事件', fact: '事实', person: '人物' }[kind] || '内容') + '？这是真删除：不可恢复，关联落点（原文密文、引用、流水等）一并清除，只留一条墓碑记账。与「封存」不同，删了就是删了。')) return;
+  const r = await api('POST', '/api/forget', { kind, id, reason: 'panel' });
+  alert('已遗忘：' + r.tomb_id + '（级联清理 ' + Object.values(r.cascade || {}).reduce((a, b) => a + b, 0) + ' 处落点）');
+  renderBrowseBody();
+}
 async function personDetail(id) {
   const d = await api('GET', '/api/people/' + encodeURIComponent(id));
   const p = d.person;
@@ -287,6 +295,8 @@ async function personDetail(id) {
   <div class="row"><input type="number" id="trust-delta" placeholder="增减（如 -10 / +5）" style="width:130px"><input type="text" id="trust-reason" placeholder="理由" style="flex:1;min-width:140px"><button class="act" id="trust-go">调整信任</button></div>
   <h4>封存</h4>
   <div class="row">${d.sealed ? '<button class="act" id="p-unseal">解封此人</button>' : '<button class="act" id="p-seal">封存此人（连带冻结好感度）</button>'}<span class="mut">封存后全管线隔离：检索/简报/巩固/关系面/信号/学习都绕开。</span></div>
+  <h4>遗忘</h4>
+  <div class="row"><button class="act" id="p-forget">遗忘此人（真删除）</button><span class="mut">与封存不同：人物页、好感流水、相关预期一并删净，不可恢复，只留墓碑记账；以他为主体的事实需在事实行逐条遗忘。</span></div>
   <h4>好感度变化流水</h4>
   ${d.affinity_ledger.length ? '<table><tr><th>时间</th><th>申请</th><th>实际</th><th>变更后</th><th>模式</th><th>理由/来源</th></tr>' + d.affinity_ledger.slice(0, 30).map((a) => `<tr><td class="mono">${esc(String(a.ts).slice(0, 16).replace('T', ' '))}</td><td>${a.delta_requested}</td><td>${a.delta_applied}</td><td>${a.value_after}</td><td>${esc(a.kind === 'trust' ? '信任' : a.mode)}</td><td>${esc(a.reason || '')} ${a.source_event_id ? '<span class="mono mut">' + esc(a.source_event_id) + '</span>' : ''}</td></tr>`).join('') + '</table>' : '<p class="mut">暂无流水</p>'}
   <h4>近期相关事件</h4>
@@ -305,6 +315,8 @@ async function personDetail(id) {
   const sealBtn = $('#p-seal'), unsealBtn = $('#p-unseal');
   if (sealBtn) sealBtn.addEventListener('click', async () => { await api('POST', '/api/seal', { kind: 'person', id, sealed: true }); personDetail(id); });
   if (unsealBtn) unsealBtn.addEventListener('click', async () => { await api('POST', '/api/seal', { kind: 'person', id, sealed: false }); personDetail(id); });
+  const forgetBtn = $('#p-forget');
+  if (forgetBtn) forgetBtn.addEventListener('click', async () => { await forgetItem('person', id); const d = $('#dlg'); if (d && d.open) d.close(); renderBrowseBody(); });
 }
 
 /* ---------- 参数 ---------- */

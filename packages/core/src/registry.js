@@ -1,8 +1,9 @@
 // 器官注册表（设计第 10.3 节）：organs/registry.yaml，每个器官一张卡。
 // 内核不写死器官：加装 = 注册表加一条 + 实现发布/订阅适配器；拔除 = 关启用开关，历史事件仍在情节流可回溯。
 // 格式为本项目 YAML 子集可解析的嵌套映射（键为器官 id），写回由本模块的序列化器负责（键序固定）。
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { parseSimpleYaml } from './config.js';
+import { writeFileAtomic } from './util.js';
 import { PRIORITY_LEVELS, DEFAULT_MAX_PRIORITY } from './bus.js';
 
 export const ORGAN_KINDS = ['感知', '表达行动', '协调'];
@@ -104,6 +105,6 @@ export function setOrganEnabled(registryPath, organId, enabled) {
   organ.enabled = !!enabled;
   organ.status = enabled ? 'active' : 'disabled';
   organ.check = checkOrgan(organ);
-  writeFileSync(registryPath, serializeRegistry(organs.map(({ check, ...rest }) => rest)));
+  writeFileAtomic(registryPath, serializeRegistry(organs.map(({ check, ...rest }) => rest)));
   return { organ };
 }

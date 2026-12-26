@@ -36,6 +36,7 @@ declare module 'node:fs' {
   export function readdirSync(path: string): string[];
   export function mkdirSync(path: string, opts?: { recursive?: boolean }): string | undefined;
   export function unlinkSync(path: string): void;
+  export function renameSync(oldPath: string, newPath: string): void;
 }
 
 declare module 'node:path' {
@@ -59,4 +60,5 @@ declare module 'node:url' {
 
 declare module 'node:child_process' {
   export function execFile(file: string, args: string[], opts: any, cb: (err: any, stdout: string, stderr: string) => void): any;
+  export function spawn(file: string, args: string[], opts: any): { unref(): void };
 }

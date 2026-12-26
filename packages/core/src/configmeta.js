@@ -41,9 +41,14 @@ export const PARAM_META = [
   E('consolidation.trigger_mode', '巩固', '巩固触发模式', ['dual', 'nightly_only'], '切回 nightly_only 后，长会话被压缩丢细节的风险回归'),
   N('consolidation.pressure_threshold', '巩固', '压力触发阈值', 0.80, 0.95, '调低抢救更早但轻巩固更频繁；超过 95% 不建议'),
   N('consolidation.pressure_rearm_below', '巩固', '压力再布防线', 0.50, 0.80, '须低于触发阈值至少 10 个百分点'),
+  N('consolidation.pressure_budget_tokens', '巩固', '压力代理预算（未巩固 token）', 1000, 200000, 'P3 #14 / A23 代理信号的分母：未巩固缓冲估算 token ÷ 本值 = 代理压力；调小触发更早、轻巩固更勤'),
   // 检索（附录 D）
   N('retrieval.context_budget_ratio', '检索', '注入预算（上下文占比）', 0.05, 0.30, '调高 recall 涨，但挤占当前任务上下文'),
   N('retrieval.default_limit', '检索', '默认返回条数', 1, 100, '附录 D 未单列，工程参数'),
+  N('retrieval.confidence.solid_min_evidence', '检索', '置信·确信所需证据条数', 1, 10, 'P1 #8a 元记忆置信：事实来源事件去重数达到此值才可能判确信'),
+  N('retrieval.confidence.solid_min_strength', '检索', '置信·确信强度线', 0, 1, 'P1 #8a：命中衰减强度达到此线才可能判确信；调高更常说记不清'),
+  N('retrieval.confidence.verbatim_min_strength', '检索', '置信·原文确信强度线', 0, 1, 'P1 #8a：原文事件（verbatim）单条判确信所需的强度线'),
+  N('retrieval.confidence.gap_jaccard', '检索', '置信·学习缺口命中阈值', 0, 1, 'P1 #8a：查询与未关学习缺口的词面 jaccard 达到此值记 known_gap'),
   // 好感度（附录 D 续）
   N('affinity.baseline', '好感度', '好感度中性基准', 40, 60, '基准即久不联系时的落点，勿轻易动'),
   N('affinity.initial.important', '好感度', '初始值·重要人物', 0, 100, '新人初始过高会让提醒优先级失真'),
@@ -52,6 +57,68 @@ export const PARAM_META = [
   N('affinity.event_cap', '好感度', '单事件封顶', 3, 15, '调大则一次争执就能把关系打穿，不像人'),
   N('affinity.daily_cap', '好感度', '单日封顶', 5, 20, '与事件封顶配合，防单日刷分或暴跌'),
   N('affinity.drift_per_week', '好感度', '无互动回落（分/周）', 0, 3, '设 0 则永不回落；过大则老朋友很快变路人'),
+  // 好感更新律（N7 片 1 · B 件）：开启后本律是唯一按事件写好感的口（巩固证据草案同步停产）
+  B('affinityLaw.enabled', '好感更新律', '更新律总开关', '关=只落影子审计（affinity.jsonl 的 law-shadow 行、数值不动）；开=按事件真写，且巩固证据草案停产（单一写者）'),
+  N('affinityLaw.alpha', '好感更新律', 'P 顺利场次系数（α）', 0, 2, '与某人聊完一个顺利场次 +α 点；场次按 20 分钟静默切分（复用社交场次口径）'),
+  N('affinityLaw.beta', '好感更新律', 'C 承诺兑现系数（β）', 0, 4, '对方兑现一件对她的承诺 +β 点；重大承诺按 2 件计'),
+  N('affinityLaw.gamma', '好感更新律', 'V 失约系数（γ）', 0, 4, '对方失约一件 −γ 点；部分兑现按一半记。谁失约记谁账——她自己失约只落审计、不扣任何人'),
+  N('affinityLaw.delta', '好感更新律', 'B 边界侵犯系数（δ）', 0, 4, '边界侵犯一件 −δ 点；只认确定性信号（冒犯词面命中等闭集）。爸爸只认 grave 重档'),
+  N('affinityLaw.daily_cap', '好感更新律', '本律日净增量钳制（±点/日）', 0, 10, '与证据路的单日封顶分账；钳制在本律自己的流水上算'),
+  N('affinityLaw.floor_below', '好感更新律', '低好感保护线', 0, 40, '对方好感低于此线时，本律的负向增量减半（防把人一棍子打死）'),
+  N('affinityLaw.floor_factor', '好感更新律', '低好感保护系数', 0, 1, '保护带内负向增量 ×此系数'),
+  N('affinityLaw.partial_ratio', '好感更新律', '部分兑现记账比例', 0, 1, '部分兑现的失约按此比例记 V'),
+  // 遗忘律（N7 片 1 · A 件）：影子起步；删除的手仍只有 A24，本律只算值与做可逆的摘要降级
+  B('forget.shadow_enabled', '遗忘律', '影子计算开关', '开=每晚把三通道衰减值落 forget-shadow.json 对账（不改记忆）；关=连影子都不算'),
+  B('forget.law_enabled', '遗忘律', '遗忘律总开关', '开=衰减值回写事件、混入召回排序、D 跌破细节线做可逆摘要降级；删除仍归 A24，本律永不删除。转正前须影子跑满一个月对账'),
+  N('forget.half_detail_days', '遗忘律', '细节半衰期 H_D（天）', 3, 90, '细节先淡：三半衰期结构约束 H_D < H_S < H_E，改值勿破序'),
+  N('forget.half_meaning_days', '遗忘律', '意义半衰期 H_S（天）', 30, 365, '意义长存：被巩固/被想起会给它加成'),
+  N('forget.half_emotion_days', '遗忘律', '情绪残留半衰期 H_E（天）', 60, 720, '情绪残留最久：细节忘了、当时的感觉还在'),
+  N('forget.emo_intensity_min', '遗忘律', '情绪加成强度线', 0, 1, '入账情绪强度达到此线才给半衰期加成'),
+  N('forget.emo_boost', '遗忘律', '情绪加成幅度', 0, 1, '情绪越浓记得越久：H ×(1+本值×超线程度)'),
+  N('forget.cons_boost', '遗忘律', '巩固加成幅度', 0, 0.5, '每多巩固/被想起一次，意义半衰期 ×(1+本值)，计次封顶见下'),
+  N('forget.cons_cap', '遗忘律', '巩固计次封顶', 0, 20, ''),
+  N('forget.interf_max', '遗忘律', '干扰折损上限', 0, 0.6, '相似事件扎堆会互相干扰：半衰期最多打折到 (1−本值)；干扰量只许夜间批算'),
+  N('forget.interf_neighbor_days', '遗忘律', '干扰近邻窗（天）', 1, 30, '同领域同人物在此窗内扎堆的事件计入干扰密度'),
+  N('forget.w_meaning', '遗忘律', 'R 权重·意义', 0, 1, '留存度 R = 意义×wS + 情绪×wE + 细节×wD + 被想起加成'),
+  N('forget.w_emotion', '遗忘律', 'R 权重·情绪', 0, 1, ''),
+  N('forget.w_detail', '遗忘律', 'R 权重·细节', 0, 1, ''),
+  N('forget.cue_boost', '遗忘律', 'R 被想起加成', 0, 0.5, '近期被想起/被提及的记忆 R 直接加此量'),
+  N('forget.recall_weight', '遗忘律', 'R 混入召回权重', 0, 0.6, '律开启后召回强度按 (1−本值)×旧强度 + 本值×R 混入；置信档位同源'),
+  N('forget.detail_line', '遗忘律', '细节线（摘要降级）', 0, 0.5, 'D 跌破此线 → 摘要降级（可逆，原文留底）；只在律开启时执行'),
+  N('forget.meaning_line', '遗忘律', '意义线（删除候选标记）', 0, 0.5, 'S 与 D 双双跌破各自线 → 仅标记为 A24 删除候选，本律不动手'),
+  N('forget.emerge_e', '遗忘律', '涌现阈·情绪', 0, 1, '情绪残留 ≥此线且细节 <涌现细节线 → 「说不清细节但感觉还在」的涌现标记'),
+  N('forget.emerge_d', '遗忘律', '涌现阈·细节', 0, 0.8, ''),
+  // 脾气账（N7 片 1 · C 件）：失望只认有锚期望；顺口约定的锚权重按关系梯度在入账时机械派生
+  B('temper.disappoint_enabled', '脾气账', '失望通道总开关', '关=失望只落影子账（disappointments.jsonl）+ grievance 影子累加，不进心情；开=失望按标定真进心情主账'),
+  B('temper.avoidance_enabled', '脾气账', '回避驱动总开关', '关=回避档位只算只记（temperStatus 可查）；开=档位才许被行为层读取。对爸爸恒封顶档 2（不真冷战）'),
+  B('temper.negative_kinds_enabled', '脾气账', '负性 kind 真行开关', '冒犯/批评/坏消息三类负性心情通道：关=器官只在门账本记影子计数；开=按基值表真进心情（与失望共用负向日封顶）'),
+  N('temper.neg_daily_cap', '脾气账', '负向日封顶（Δ效价绝对值）', 0.05, 1, '全部负性 kind 一天合计最多压这么多效价，防一天被连着扎穿'),
+  N('temper.disappoint_scale', '脾气账', '失望效价系数', 0, 1.5, '失望心情基值 = −(失望量 × 本系数)'),
+  N('temper.grace_minutes', '脾气账', '约定落空宽限（分钟）', 0, 240, '迟到在宽限内不算落空；超宽限按迟到比例计失望（封顶见下）'),
+  N('temper.late_pe_cap', '脾气账', '迟到失望封顶', 0, 1, '迟到型落空的期望落差上限（全落空 = 1）'),
+  N('temper.pay_im', '脾气账', '付出锚 I_m', 0, 1, '她为约定的事做了投入、对方未到场类期望的锚权重'),
+  N('temper.pay_ex', '脾气账', '付出锚 E_x', 0, 1, '付出锚的期望强度（须有 prospective 记录才成立）'),
+  N('temper.meet_im', '脾气账', '约见锚 I_m', 0, 1, '口头约见/约聊（无正式条目）的锚权重'),
+  N('temper.casual_floor', '脾气账', '顺口锚·好感下限', 0, 60, '顺口约定关系梯度（2026-11-15 用户裁决：顺口约定按关系亲疏判定）：许诺人好感低于此线，顺口话不立锚'),
+  N('temper.casual_full', '脾气账', '顺口锚·好感高档线', 20, 100, '许诺人好感达到此线，顺口约定按高端权重立锚'),
+  N('temper.casual_low_im', '脾气账', '顺口锚·低端权重', 0, 0.7, '好感恰在下限时顺口约定的 I_m'),
+  N('temper.casual_high_im', '脾气账', '顺口锚·高端权重', 0, 1, '好感达到高档线时顺口约定的 I_m（接近明确时点档 0.7）'),
+  N('temper.owner_casual_im', '脾气账', '顺口锚·爸爸权重', 0, 1, '爸爸（人物档位 core）顺口约定的 I_m：亲近的人顺口一说也当真，与明确时点档同级（用户裁决口径）'),
+  N('temper.grievance_g1', '脾气账', 'grievance·失望系数', 0, 3, '失望量 ×此系数累加进对对方的 grievance 账'),
+  N('temper.grievance_g2', '脾气账', 'grievance·冒犯系数', 0, 3, '冒犯命中 ×此系数累加'),
+  N('temper.grievance_g3', '脾气账', 'grievance·边界系数', 0, 3, '边界侵犯 ×此系数累加'),
+  N('temper.grievance_half_life_days', '脾气账', 'grievance 半衰期（天）', 0.5, 30, 'v1 临时口径：N7 片 2 惯性分化落地后由其正/负不对称半衰期接管'),
+  N('temper.avoidance_scale', '脾气账', '回避驱动标尺', 0.5, 10, '回避驱动 A = grievance ÷ 本值（钳 0–1）再乘状态修正'),
+  N('temper.tier1', '脾气账', '脾气档1阈（语气变冲）', 0, 1, 'A 达到此值进档 1'),
+  N('temper.tier2', '脾气账', '脾气档2阈（明确不高兴）', 0, 1, '须大于档 1'),
+  N('temper.tier3', '脾气账', '脾气档3阈（拒绝/冷处理）', 0, 1, '须大于档 2；对爸爸封顶档 2、永不到档 3'),
+  N('temper.owner_tier_cap', '脾气账', '对爸爸封顶档', 0, 3, 'Q4 定版：不跟爸爸真冷战——回避再高也只到此档'),
+  N('temper.repair_mood_ratio', '脾气账', '修复·心情回补比例', 0, 1, '道歉/补兑现成立时，心情按原失望压幅 ×此比例定向回补（封顶不超原压幅）'),
+  N('temper.repair_grievance_strong', '脾气账', '修复·强修复 grievance 消减', 0, 1, '指向具体事件的道歉/补兑现：grievance ×(1−本值)'),
+  N('temper.repair_grievance_weak', '脾气账', '修复·弱修复 grievance 消减', 0, 1, '无指向的道歉/解释澄清：grievance ×(1−本值)'),
+  N('temper.repair_window_hours', '脾气账', '修复加速窗（小时）', 0, 24, '修复成立后此窗内 grievance 衰减加速（半衰期 ×加速系数）'),
+  N('temper.repair_halflife_factor', '脾气账', '修复窗衰减加速系数', 0, 1, ''),
+  N('temper.weak_repair_factor', '脾气账', '弱修复效力折扣', 0, 1, '无指向道歉的效力相对强修复的折扣'),
   // 人格进化（本轮新增，人格系统一节；人格锁定区不在此列——同 guardian 红线，不可调）
   B('persona.evolution_enabled', '人格', '进化总开关', '关闭=冻结进化：人格信号只攒进缓冲、不结算，特质不动'),
   N('persona.evolution_rate', '人格', '基础进化速率', 0.01, 0.20, '位移=方向×强度×来源权重×本速率；调大变得快、也更容易被带偏'),
@@ -97,8 +164,8 @@ export const PARAM_META = [
   N('drive.loop_tension_per_day', '驱动', '开放环路张力日增速', 0.01, 0.5, '没做完的事越拖越惦记；调大主动性更急切'),
   N('drive.intention_threshold', '驱动', '意图生成阈值（驱动值）', 0.3, 0.95, '驱动值过此线才生成意图；调低更主动、也更打扰'),
   N('drive.daily_interrupt_cap', '驱动', '每日打扰上限（意图数）', 0, 20, 'ask/report 类意图每日放行上限，超出只排队'),
-  N('drive.quiet_hours.start', '驱动', '安静时段起（本地时）', 0, 23, '安静时段内对外意图只排队不放行'),
-  N('drive.quiet_hours.end', '驱动', '安静时段止（本地时）', 0, 23, '起止相同视为不安静时段'),
+  N('drive.quiet_hours.start', '驱动', '安静时段起·兜底（本地时）', 0, 23, '仅无器官进程（面板/MCP）的兜底窗：安静时段内对外意图只排队不放行。QQ 器官在线时以器官的弹性作息为准（她的实际睡点在 QQ 参数里调，P1 #10 统一）'),
+  N('drive.quiet_hours.end', '驱动', '安静时段止·兜底（本地时）', 0, 23, '兜底窗终点；起止相同视为不安静时段'),
   E('drive.authz.outbound', '驱动', '授权·对外发送', ['ask', 'report', 'direct'], '对外发消息/联系他人：默认 ask（先问再做），红线倾向不要改 direct'),
   E('drive.authz.self_organize', '驱动', '授权·本机整理', ['ask', 'report', 'direct'], '整理记忆、生成报告等本机事务'),
   E('drive.authz.learn', '驱动', '授权·主动学习', ['ask', 'report', 'direct'], '执行学习队列的意图'),
@@ -110,6 +177,7 @@ export const PARAM_META = [
   N('learning.source_confidence.community', '学习', '来源置信·社区来源', 0.1, 0.6, '社区/贴吧/短视频只作线索，初始置信最低'),
   // 元认知（本轮新增）
   N('meta.intuition_min_samples', '元认知', '直觉建议最小样本数', 1, 20, '校准样本不足时元认知不给直觉权重建议'),
+  N('meta.lesson_ttl_days', '元认知', '教训保鲜期（天）', 7, 3650, 'P3 #14 / N11：过期教训不再被召回或注入简报；调短忘得快、调长旧教训更黏'),
   // 夜间流水线后段（本轮新增；顺序固定，开关只决定是否执行）
   B('consolidation.night_pipeline.worldview', '巩固', '夜间流水线·世界观结算', '人格结算之后执行：候选信念晋升判定与张力巡检'),
   B('consolidation.night_pipeline.learning', '巩固', '夜间流水线·学习沉淀', '高置信语义候选晋升为事实（仍过秘密扫描）'),
@@ -144,10 +212,24 @@ export const PRESETS = {
 };
 export const PRESET_LABELS = { balanced: '均衡（文档默认）', conservative: '保守', aggressive: '激进' };
 
+// A6（审计）：用户亲手校准的门控键（CALIBRATION.md 的 K1 精确项：写入/暂存
+// 阈值 + 五维权重）不进「均衡」的重置面——旧实现点一次均衡即把 0.475/0.325
+// 与 .35/.25/.05/.10/.25 冲回出厂且无声无息，属静默数据丢失。均衡只把其余
+// 参数带回附录 D 默认；门控要改只能在参数页逐项改（或用保守/激进两档的
+// 声明子集——那两档动门控是明示的档位语义，且 applyPreset 一律先备份）。
+export const PRESET_PROTECTED_PATHS = [
+  'gate.write_threshold', 'gate.hold_threshold',
+  'gate.weights.novelty', 'gate.weights.emphasis', 'gate.weights.recurrence',
+  'gate.weights.affect', 'gate.weights.task_relevance',
+];
+
 export function presetUpdates(name) {
   if (name === 'balanced') {
     const out = {};
-    for (const m of PARAM_META) out[m.path] = structuredClone(m.def);
+    for (const m of PARAM_META) {
+      if (PRESET_PROTECTED_PATHS.includes(m.path)) continue;
+      out[m.path] = structuredClone(m.def);
+    }
     return out;
   }
   return PRESETS[name] ? { ...PRESETS[name] } : null;
@@ -204,7 +286,7 @@ export function serializeConfig(cfg) {
     if (v && typeof v === 'object') return `{${Object.entries(v).map(([k, x]) => `${k}: ${flow(x)}`).join(', ')}}`;
     return scalar(v);
   };
-  const order = ['gate', 'decay', 'consolidation', 'retrieval', 'affinity', 'persona', 'mood', 'worldview', 'social', 'drive', 'learning', 'meta', 'promotion', 'graph', 'organs', 'event_priority', 'panel', 'guardian'];
+  const order = ['gate', 'decay', 'consolidation', 'retrieval', 'affinity', 'affinityLaw', 'forget', 'temper', 'persona', 'mood', 'worldview', 'social', 'drive', 'learning', 'meta', 'promotion', 'graph', 'organs', 'event_priority', 'panel', 'guardian'];
   const L = [];
   L.push('# 忆枢 · 类人记忆系统 一期（MVP）配置');
   L.push('# 参数默认值与《类人记忆系统设计方案》附录 C / 附录 D 一致；本文件由 core/管理面板写回（键序固定，注释以本头为准）。');

@@ -106,6 +106,18 @@ export function overview(store, cfg, opts = {}) {
   const pending = events.filter((e) => eventSeqOf(e.event_id) > lastSeq);
   const bufferTokens = pending.reduce((s, e) => s + estimateTokens(e.summary) + estimateTokens(e.payload_text), 0);
   const audit = readJsonl(store.paths.audit);
+  // 批10 / A39 积压可见：未应用预览数（已应用/已作废不计）、待巩固事件数、
+  // 最老待巩固事件的龄期、夜间节拍与最近 apply 小结——常设在本块，面板纯读。
+  let unappliedPreviews = 0;
+  try {
+    for (const f of readdirSync(store.paths.previews)) {
+      if (!f.endsWith('.json')) continue;
+      try { const p = JSON.parse(readFileSync(join(store.paths.previews, f), 'utf8')); if (!p.applied_at && !p.superseded_at) unappliedPreviews++; } catch { /* 坏预览不堵计数 */ }
+    }
+  } catch { /* 预览目录不存在按 0 */ }
+  const oldestPending = pending.length
+    ? pending.reduce((a, b) => (String(a.recorded_at || '') <= String(b.recorded_at || '') ? a : b))
+    : null;
   return {
     at: now.toISOString(),
     counts: {
@@ -123,6 +135,13 @@ export function overview(store, cfg, opts = {}) {
       mode: cfg.consolidation.mode,
       schedule: cfg.consolidation.schedule,
       trigger_mode: cfg.consolidation.trigger_mode,
+      pending_events: pending.length,
+      unapplied_previews: unappliedPreviews,
+      oldest_pending_at: oldestPending ? (oldestPending.recorded_at || null) : null,
+      oldest_pending_age_hours: oldestPending ? Math.round(((now - toDate(oldestPending.recorded_at)) / 3600000) * 10) / 10 : null,
+      nightly_last_run_day: store.state.nightly_last_run_day || null,
+      nightly_last_result: store.state.nightly_last_result || null,
+      last_apply: store.state.last_apply || null,
     },
     blocked_today: refs.filter((r) => localDayKey(r.detected_at || now) === today).length,
     pressure: {
@@ -131,6 +150,15 @@ export function overview(store, cfg, opts = {}) {
       unconsolidated_events: pending.length,
       buffer_tokens_est: bufferTokens,
       host_signal: false, // 宿主上下文占用信号未接线（见 README 已知限制）：此处只给缓冲估算，不伪造占用率
+      // P3 #14 / A23：代理信号已接线（COMPARE P6）——未巩固缓冲估算 ÷ 预算，
+      // 与 pressureConsolidate 的触发判定同公式同口径；宿主真信号仍未接线。
+      proxy_signal: (() => {
+        const budget = Math.max(1, Number(cfg.consolidation.pressure_budget_tokens) || 20000);
+        const pst = (store.state.pressure && typeof store.state.pressure === 'object') ? store.state.pressure : null;
+        return { source: 'proxy', pressure: Math.min(1, bufferTokens / budget), budget_tokens: budget,
+          armed: pst ? pst.armed !== false : true, last_run_at: pst ? (pst.last_run_at || null) : null,
+          runs: pst ? (pst.runs || 0) : 0 };
+      })(),
     },
     recent_audit: audit.slice(-8).reverse(),
   };

@@ -69,17 +69,47 @@ export function orderByPriority(entries, epCfg = {}, now) {
   });
 }
 
-// 轻量优先队列（进程内）：宿主/驱动从这里取"下一个处理谁"。
-// 通胀统计用入队流水近似滚动 7 天窗口（进程内计数，进程重启清零——一期近似口径，见 README）。
-export function createEventBus(getCfg) {
+// 轻量优先队列：宿主/驱动从这里取"下一个处理谁"。
+// 通胀统计用入队流水近似滚动 7 天窗口。
+// 落盘（P3 #14 / A25，PRIORITY #14 已定案）：施工前队列纯进程内——进程重启
+// 排队清零、P0 去重窗与 7 天通胀统计一并归零，与 AUDIT 的「优先队列进程内
+// 内存重启清零」病灶字面对应。现经可选 persist 钩子（{load, save}，core 侧
+// 绑 store 的 bus-queue.json）整队快照落盘：enqueue（含去重合并）/dequeue
+// 后同步保存，构造时恢复。钩子缺省不注入 = 与旧行为逐字一致（自测/独立
+// 用法不受影响）；落盘失败吞错不拦主流程（同 writeEvent 里总线故障不拦
+// 写入的既有纪律）。多进程同开一个数据目录时快照是后写者胜——队列语义
+// 本就是近似调度，定案接受，不为它上锁。
+export function createEventBus(getCfg, persist = null) {
   const items = [];   // {qid, kind, ref, source, type, priority(基础等级), enqueued_at(ms), dedupe_count, payload}
   let history = [];   // {at(ms), rank}，仅留近 7 天
   let seq = 0;
+  let restoredItems = 0;
   const ep = () => {
     const cfg = typeof getCfg === 'function' ? getCfg() : getCfg;
     return (cfg && cfg.event_priority) || {};
   };
   const pruneHistory = (nowMs) => { const cut = nowMs - 7 * 86400e3; history = history.filter((h) => h.at >= cut); };
+  const saveNow = () => {
+    if (!persist || typeof persist.save !== 'function') return;
+    try {
+      pruneHistory(Date.now());
+      persist.save({ v: 1, saved_at: Date.now(), seq, items: items.slice(), history: history.slice() });
+    } catch { /* 落盘失败不拦队列主流程 */ }
+  };
+  if (persist && typeof persist.load === 'function') {
+    try {
+      const snap = persist.load();
+      if (snap && Array.isArray(snap.items)) {
+        for (const q of snap.items) {
+          if (q && typeof q === 'object' && Number.isFinite(q.qid)) items.push(q);
+        }
+        restoredItems = items.length;
+        if (Array.isArray(snap.history)) history = snap.history.filter((h) => h && Number.isFinite(h.at));
+        if (Number.isFinite(snap.seq)) seq = Math.max(seq, snap.seq, ...items.map((q) => q.qid));
+        pruneHistory(Date.now());
+      }
+    } catch { /* 快照坏档降级为空队列启动（旧行为），不拦构造 */ }
+  }
 
   function enqueue(item, nowMs = Date.now()) {
     const priority = PRIORITY_LEVELS.includes(item.priority) ? item.priority : 'P2';
@@ -90,6 +120,7 @@ export function createEventBus(getCfg) {
       if (dup) {
         dup.dedupe_count += 1;
         history.push({ at: nowMs, rank: 0 });
+        saveNow();
         return { merged: true, item: dup };
       }
     }
@@ -98,6 +129,7 @@ export function createEventBus(getCfg) {
       enqueued_at: nowMs, dedupe_count: 1, payload: item.payload || null };
     items.push(q);
     history.push({ at: nowMs, rank: rankOf(priority) });
+    saveNow();
     return { merged: false, item: q };
   }
 
@@ -114,6 +146,7 @@ export function createEventBus(getCfg) {
       }
     }
     items.splice(items.indexOf(best), 1);
+    saveNow();
     const eff = cfg.enabled === false ? best.priority : levelOfRank(effectiveRank(best.priority, best.enqueued_at, nowMs, cfg));
     return { ...best, effective_priority: eff };
   }
@@ -150,6 +183,8 @@ export function createEventBus(getCfg) {
       high_ratio_7d: Math.round(ratio * 1000) / 1000,
       high_ratio_alert: alertLine,
       inflation_warning: enqueued7d > 0 && ratio > alertLine,
+      persisted: !!persist, // P3 #14 / A25：队列落盘面（面板/自测据此核恢复是否生效）
+      restored_items: restoredItems,
     };
   }
 

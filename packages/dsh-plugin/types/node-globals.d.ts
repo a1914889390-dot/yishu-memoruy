@@ -6,6 +6,7 @@ declare global {
   const process: {
     env: Record<string, string | undefined>;
     platform: string;
+    pid: number;
   };
   const Buffer: {
     from(data: any, enc?: string): { toString(enc: string): string };

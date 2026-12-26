@@ -36,7 +36,8 @@ try {
   if (cmd === 'write') {
     out(core.writeEvent({ summary: args.summary, organ: args.organ, project: args.project,
       actors: args.actors ? String(args.actors).split(',') : undefined,
-      event_at: args.at, timezone: args.timezone, context: args.context }));
+      event_at: args.at, timezone: args.timezone, context: args.context,
+      origin: args.origin ? String(args.origin) : 'external' })); // 7b：CLI 手工写入=外部摄入，--origin 可显式声明
   } else if (cmd === 'fact') {
     out(core.addFact({ subject: args.subject, predicate: args.predicate, object: args.object, kind: args.kind, summary: args.summary }));
   } else if (cmd === 'recall') {
@@ -55,13 +56,26 @@ try {
     out({ preview_id: p.preview_id, events_considered: p.events_considered, fact_drafts: p.fact_drafts, affinity_drafts: p.affinity_drafts, drift_drafts: p.drift_drafts });
   } else if (cmd === 'consolidate' && sub === 'apply') {
     out(core.consolidateApply(String(args._[2] || ''), { at: args.at }));
+  } else if (cmd === 'consolidate' && sub === 'nightly') {
+    out(core.nightlyConsolidate({ at: args.at, force: !!args.force, via: 'cli' }));
+  } else if (cmd === 'consolidate' && sub === 'pressure') {
+    out(core.pressureConsolidate({ at: args.at, via: 'cli' }));
+  } else if (cmd === 'forget') {
+    // P3 #14 / A24：一键遗忘级联真删除（主人手工面）：
+    //   node src/cli.js forget --kind event|fact|person --id <id> [--reason "..."]
+    out(core.forget({ kind: args.kind, id: args.id, reason: args.reason, at: args.at }));
+  } else if (cmd === 'prospective' && sub === 'archive-expired') {
+    out(core.archiveExpiredProspective({ at: args.at }));
+  } else if (cmd === 'prospective' && sub === 'add') {
+    out(core.addProspective({ content: args.content, category: args.category || 'internal', person_id: args.person || null,
+      trigger: { type: String(args.trigger || 'time'), spec: args.at ? { at: String(args.at) } : {} } }));
   } else if (cmd === 'consolidate' && sub === 'light') {
     const events = JSON.parse(readFileSync(String(args.file), 'utf8'));
     out(core.consolidateLight(events, { at: args.at }));
   } else if (cmd === 'stats') {
     out(core.stats());
   } else {
-    console.error('未知命令。可用：write | fact | recall | brief | person upsert/affinity/get | consolidate preview/apply/light | stats');
+    console.error('未知命令。可用：write | fact | recall | brief | person upsert/affinity/get | consolidate preview/apply/light/nightly | prospective archive-expired/add | stats');
     process.exit(2);
   }
 } catch (err) {

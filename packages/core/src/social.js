@@ -31,11 +31,14 @@ export function addTomEntry(core, personId, kind, entry = {}) {
   if (bad) return { error: bad };
   const text = String(entry.text || '').trim();
   if (!text) return { error: 'text 必填' };
-  person.tom = { ...emptyTom(), ...(person.tom || {}) };
   const item = { text, confidence: clamp(typeof entry.confidence === 'number' ? entry.confidence : 0.5, 0, 1),
     inferred: true, source_event_id: entry.source_event_id || null, at: iso(core._now()) };
-  person.tom[kind] = [...(person.tom[kind] || []), item];
-  core.store.writePerson(person);
+  // 批4 / A1：人物页在锁内新鲜读后改（updatePerson），防与好感度/互动簿记互相覆盖。
+  const out = core.store.updatePerson(person.person_id, (p) => {
+    p.tom = { ...emptyTom(), ...(p.tom || {}) };
+    p.tom[kind] = [...(p.tom[kind] || []), item];
+  });
+  if (!out) return { error: `人物不存在：${personId}` };
   core.audit('tom_add', { person_id: person.person_id, kind });
   return { ok: true, person_id: person.person_id, kind, item };
 }
@@ -47,24 +50,32 @@ export function setTomBeliefAboutOwner(core, personId, entry = {}) {
   if (bad) return { error: bad };
   const text = String(entry.text || '').trim();
   if (!text) return { error: 'text 必填' };
-  person.tom = { ...emptyTom(), ...(person.tom || {}) };
-  person.tom.believes_about_owner = { text, confidence: clamp(typeof entry.confidence === 'number' ? entry.confidence : 0.5, 0, 1),
+  const belief = { text, confidence: clamp(typeof entry.confidence === 'number' ? entry.confidence : 0.5, 0, 1),
     inferred: true, source_event_id: entry.source_event_id || null, at: iso(core._now()) };
-  core.store.writePerson(person);
+  const out = core.store.updatePerson(person.person_id, (p) => {
+    p.tom = { ...emptyTom(), ...(p.tom || {}) };
+    p.tom.believes_about_owner = belief;
+  });
+  if (!out) return { error: `人物不存在：${personId}` };
   core.audit('tom_belief_about_owner', { person_id: person.person_id });
-  return { ok: true, person_id: person.person_id, believes_about_owner: person.tom.believes_about_owner };
+  return { ok: true, person_id: person.person_id, believes_about_owner: belief };
 }
 
 export function removeTomEntry(core, personId, kind, index) {
   const person = core.getPerson(personId);
   if (!person) return { error: `人物不存在：${personId}` };
   if (!TOM_KINDS.includes(kind)) return { error: `未知类别：${kind}` };
-  person.tom = { ...emptyTom(), ...(person.tom || {}) };
-  const arr = person.tom[kind] || [];
-  if (typeof index !== 'number' || index < 0 || index >= arr.length) return { error: `下标越界：${index}` };
-  const [removed] = arr.splice(index, 1);
-  person.tom[kind] = arr;
-  core.store.writePerson(person);
+  // 下标校验以锁内新鲜读到的数组为准；越界时 mutator 返回 SKIP_WRITE 不落盘。
+  let removed = null;
+  const out = core.store.updatePerson(person.person_id, (p) => {
+    p.tom = { ...emptyTom(), ...(p.tom || {}) };
+    const arr = p.tom[kind] || [];
+    if (typeof index !== 'number' || index < 0 || index >= arr.length) return core.store.SKIP_WRITE;
+    [removed] = arr.splice(index, 1);
+    p.tom[kind] = arr;
+  });
+  if (!out) return { error: `人物不存在：${personId}` };
+  if (out === core.store.SKIP_WRITE) return { error: `下标越界：${index}` };
   core.audit('tom_remove', { person_id: person.person_id, kind, index });
   return { ok: true, removed };
 }
@@ -75,37 +86,39 @@ export function listGroups(store) { return store.readJsonFile(store.paths.groups
 
 export function upsertGroup(core, input = {}) {
   const store = core.store;
-  const groups = listGroups(store);
   const now = core._now();
-  let g = input.group_id ? groups.find((x) => x.group_id === input.group_id) : null;
-  if (!g && input.name) g = groups.find((x) => x.name === String(input.name));
-  if (!g) {
-    const name = String(input.name || '').trim();
-    if (!name) return { error: 'name 必填' };
-    g = { group_id: input.group_id || `group_${shortHash(name).slice(0, 8)}`, name,
-      type: input.type || '', owner_role: input.owner_role || '', attitude: 0, status_note: '',
-      created_at: iso(now), updated_at: iso(now) };
-    groups.push(g);
-  }
-  if (input.type != null) g.type = String(input.type);
-  if (input.owner_role != null) g.owner_role = String(input.owner_role);
-  if (input.status_note != null) g.status_note = String(input.status_note);
-  if (typeof input.attitude === 'number') g.attitude = clamp(Math.round(input.attitude), -100, 100);
-  if (typeof input.attitude_delta === 'number') g.attitude = clamp(Math.round(g.attitude + input.attitude_delta), -100, 100);
-  g.updated_at = iso(now);
-  store.writeJsonFile(store.paths.groups, groups);
-  core.audit('group_upsert', { group_id: g.group_id, attitude: g.attitude });
-  return { ok: true, group: g };
+  // 批4 / A1：群体整表锁内读-改-写（attitude_delta 是增量口径，必须以盘面为准）。
+  return store.updateJsonFile(store.paths.groups, [], (groups) => {
+    let g = input.group_id ? groups.find((x) => x.group_id === input.group_id) : null;
+    if (!g && input.name) g = groups.find((x) => x.name === String(input.name));
+    if (!g) {
+      const name = String(input.name || '').trim();
+      if (!name) return { error: 'name 必填' };
+      g = { group_id: input.group_id || `group_${shortHash(name).slice(0, 8)}`, name,
+        type: input.type || '', owner_role: input.owner_role || '', attitude: 0, status_note: '',
+        created_at: iso(now), updated_at: iso(now) };
+      groups.push(g);
+    }
+    if (input.type != null) g.type = String(input.type);
+    if (input.owner_role != null) g.owner_role = String(input.owner_role);
+    if (input.status_note != null) g.status_note = String(input.status_note);
+    if (typeof input.attitude === 'number') g.attitude = clamp(Math.round(input.attitude), -100, 100);
+    if (typeof input.attitude_delta === 'number') g.attitude = clamp(Math.round(g.attitude + input.attitude_delta), -100, 100);
+    g.updated_at = iso(now);
+    core.audit('group_upsert', { group_id: g.group_id, attitude: g.attitude });
+    return { ok: true, group: g };
+  });
 }
 
 export function removeGroup(core, groupId) {
   const store = core.store;
-  const groups = listGroups(store);
-  const next = groups.filter((g) => g.group_id !== groupId);
-  if (next.length === groups.length) return { error: `群体不存在：${groupId}` };
-  store.writeJsonFile(store.paths.groups, next);
-  core.audit('group_remove', { group_id: groupId });
-  return { ok: true };
+  return store.updateJsonFile(store.paths.groups, [], (groups) => {
+    const idx = groups.findIndex((g) => g.group_id === groupId);
+    if (idx < 0) return { error: `群体不存在：${groupId}` };
+    groups.splice(idx, 1);
+    core.audit('group_remove', { group_id: groupId });
+    return { ok: true };
+  });
 }
 
 // ================= 信任非对称 =================
@@ -125,11 +138,17 @@ export function adjustTrust(core, personId, delta, opts = {}) {
   if (!Number.isFinite(d) || d === 0) return { error: 'delta 须为非零数字（0–100 制）' };
   const mult = core.cfg.social.trust_loss_multiplier;
   const applied = round3(d < 0 ? d * mult : d);
-  const before = trustOf(person);
-  const after = round3(clamp(before + applied, 0, 100));
-  const realApplied = round3(after - before);
-  person.relationship = { ...(person.relationship || {}), trust: after };
-  core.store.writePerson(person);
+  // 批4 / A1：before/after 必须以锁内新鲜读到的人物值为准计算。
+  let calc = null;
+  const out = core.store.updatePerson(person.person_id, (p) => {
+    const before = trustOf(p);
+    const after = round3(clamp(before + applied, 0, 100));
+    const realApplied = round3(after - before);
+    p.relationship = { ...(p.relationship || {}), trust: after };
+    calc = { before, after, realApplied };
+  });
+  if (!out || !calc) return { error: `人物不存在：${personId}` };
+  const { after, realApplied } = calc;
   const at = opts.at ? toDate(opts.at) : core._now();
   core.store.appendAffinity({ ts: iso(at), person_id: person.person_id, kind: 'trust',
     delta_requested: d, delta_applied: realApplied, value_after: after,
@@ -146,6 +165,11 @@ export const SEAL_KINDS = ['event', 'fact', 'person'];
 const INDEX_KEY = { event: 'events', fact: 'facts', person: 'people' };
 
 export function setSealed(core, kind, id, sealedFlag, opts = {}) {
+  // 批4 / A1：封存索引 + 连带的人物冻结标记在同一锁内更新。
+  return core.store.withLock(() => setSealedLocked(core, kind, id, sealedFlag, opts));
+}
+
+function setSealedLocked(core, kind, id, sealedFlag, opts = {}) {
   const store = core.store;
   if (!SEAL_KINDS.includes(kind)) return { error: `未知封存类别：${kind}（须为 ${SEAL_KINDS.join(' / ')}）` };
   if (!id) return { error: 'id 必填' };

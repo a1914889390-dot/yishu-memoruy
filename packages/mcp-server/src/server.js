@@ -3,144 +3,65 @@
 // DSH 用其自带 mcp-client 桥接即可（MCP 先行路线：记忆独立于框架，换框架不丢）。
 // 零第三方依赖：手写最小 JSON-RPC 2.0 / MCP 握手（initialize / tools/list / tools/call / ping）。
 // 环境变量：YISHU_DATA_DIR（数据目录）、YISHU_CONFIG（config.yaml 路径）。
+// 工具定义与 handler 不在本文件：单一来源在 core/src/tools.js（P1 #12 / A40
+// 收口），DSH 插件原生面共用同一份——本文件只剩 JSON-RPC 通道与面级身份缺省
+// （MCP 面 = 外部摄入：origin 缺省 'external'、context 无缺省，与收口前同口径）。
 import { createInterface } from 'node:readline';
 import { MemoryCore } from '../../core/src/index.js';
+import { MEMORY_TOOLS, createMemoryToolHandler } from '../../core/src/tools.js';
 
 const DATA_DIR = process.env.YISHU_DATA_DIR || './data';
 const CONFIG = process.env.YISHU_CONFIG || undefined;
 const core = new MemoryCore({ dataDir: DATA_DIR, configPath: CONFIG });
 
-const TOOLS = [
-  { name: 'memory_write', description: '写入一条情节事件：自动过秘密扫描（三级分级）与五维门控打分，达标落盘、低分暂存、绝密拒绝并只记指针。调用方明确知道重要程度时用 hints 标注（如主人亲口交代的事给 emphasis/task_relevance 高值），避免平常口吻的正经事被启发式打分低估。',
-    inputSchema: { type: 'object', properties: {
-      summary: { type: 'string', description: '一句话事件摘要（必填）' },
-      hints: { type: 'object', description: '门控五维提示（每维 0–1，覆盖启发式打分的对应维度）：novelty 新颖 / emphasis 强调 / recurrence 复现 / affect 情感 / task_relevance 任务相关。例：主人明确交代要记的事给 {emphasis:1, task_relevance:1}；闲聊碎片可不给。',
-        properties: { novelty: { type: 'number' }, emphasis: { type: 'number' }, recurrence: { type: 'number' }, affect: { type: 'number' }, task_relevance: { type: 'number' } } },
-      organ: { type: 'string', description: '来源器官：eye/ear/mouth/hand/…，默认 hand' },
-      type: { type: 'string', description: 'perception | action | system' },
-      actors: { type: 'array', items: { type: 'string' }, description: '参与者，如 ["user","person:laowang"]' },
-      affect: { type: 'object', properties: { valence: { type: 'number' }, intensity: { type: 'number' }, label: { type: 'string' } } },
-      project: { type: 'string', description: '所属项目名（如 F50）' },
-      event_at: { type: 'string', description: '事件发生时间（ISO，带时区）；缺省为现在' },
-      timezone: { type: 'string' },
-      fact: { type: 'object', description: '结构化事实候选 {subject,predicate,object,kind}，巩固时晋升语义层',
-        properties: { subject: { type: 'string' }, predicate: { type: 'string' }, object: { type: 'string' }, kind: { type: 'string' } } },
-      context: { type: 'string', description: '来源上下文（命中绝密时写入指针的来源说明）' },
-    }, required: ['summary'] } },
-  { name: 'memory_recall', description: '检索记忆：关键词 × 时间衰减 × 强度，事实按有效区间做时点过滤。mode=briefing 返回验收口径组装（项目与卡点/人物近况/有效事实带出处）。每次检索写读取审计。',
-    inputSchema: { type: 'object', properties: {
-      query: { type: 'string' }, mode: { type: 'string', enum: ['query', 'briefing'] },
-      at: { type: 'string', description: '时点查询的时间（ISO）；缺省为现在' },
-      limit: { type: 'number' },
-    } } },
-  { name: 'memory_person', description: '人物页与好感度：get 查人物；upsert 建/更新人物档案；affinity 按证据调整好感度（自动过单事件 ±8、单日 ±12 封顶；mode=set 为用户直接改定）。',
-    inputSchema: { type: 'object', properties: {
-      action: { type: 'string', enum: ['get', 'upsert', 'affinity'] },
-      person_id: { type: 'string' }, name: { type: 'string' }, tier: { type: 'string', enum: ['important', 'known', 'new'] },
-      relation: { type: 'string' }, aliases: { type: 'array', items: { type: 'string' } },
-      trait: { type: 'string' }, open_loop: { type: 'string' },
-      delta: { type: 'number' }, reason: { type: 'string' }, source_event_id: { type: 'string' },
-      mode: { type: 'string', enum: ['adjust', 'set'] },
-    }, required: ['action'] } },
-  { name: 'memory_persona', description: '人格系统：get 返回当前人格（特质当前值/基线/锁定区）与最近变更；for_person 返回某人的关系面 facet 与编译后的人格指令文本；signal 写入一条人格信号进缓冲（夜间深巩固统一结算，单信号/单来源/单日三重封顶；锁定区不在信号可达范围）。',
-    inputSchema: { type: 'object', properties: {
-      action: { type: 'string', enum: ['get', 'for_person', 'signal'] },
-      person_id: { type: 'string', description: 'for_person 的目标人物 id' },
-      source_type: { type: 'string', enum: ['owner_chat', 'person_chat', 'browse', 'master_feedback'], description: 'signal 的来源类型' },
-      source_ref: { type: 'string', description: 'signal 的来源：人物 id 或来源域名' },
-      trait: { type: 'string', description: 'signal 的目标特质键：openness/conscientiousness/extraversion/agreeableness/stability/humor/verbosity/risk_preference' },
-      direction: { type: 'number', enum: [1, -1] },
-      strength: { type: 'number', description: 'signal 强度 0–1，默认 0.5' },
-    }, required: ['action'] } },
-  { name: 'memory_consolidate', description: '巩固：默认 preview 只生成拟变更清单不落盘；apply=true 应用指定预览；light 数组给定事件增量则走轻巩固（抽取→门控→写入，落盘确认后返回）。',
-    inputSchema: { type: 'object', properties: {
-      apply: { type: 'boolean' }, preview_id: { type: 'string' },
-      light: { type: 'array', items: { type: 'object' }, description: '轻巩固的事件增量数组（元素同 memory_write 入参）' },
-      at: { type: 'string' },
-    } } },
-  { name: 'memory_drive', description: '主动性与预期记忆：state 查三驱动值/意图队列/开放环路/预期记忆；tick 检查触发条件并按阈值生成意图（对外类默认 ask，安静时段只排队）；add_loop 登记未了事项；add_prospective 登记未来的意图（time/event/person/topic 触发）；intention_done/intention_dismiss 处理意图。意图内容自动过秘密分级。',
-    inputSchema: { type: 'object', properties: {
-      action: { type: 'string', enum: ['state', 'tick', 'add_loop', 'add_prospective', 'intention_done', 'intention_dismiss'] },
-      text: { type: 'string', description: 'add_loop 的未了事项内容' },
-      content: { type: 'string', description: 'add_prospective 的未来要做的事' },
-      trigger: { type: 'object', description: 'add_prospective 的触发条件 {type: time|event|person|topic, spec:{...}}' },
-      category: { type: 'string', enum: ['outbound', 'self_organize', 'learn', 'internal'], description: '意图类别，决定授权级别' },
-      person_id: { type: 'string' },
-      intention_id: { type: 'string' },
-      at: { type: 'string' },
-    }, required: ['action'] } },
-  { name: 'memory_learn', description: '主动学习记账：gap 登记知识缺口（答不上/被纠正/新实体）；queue 查缺口与学习队列与候选；ingest 把宿主/器官学到的材料按来源分级沉淀（owner 1.0 / authoritative 0.8 / community 0.4，分流语义候选/程序候选/世界观候选）；exam 考试回填（答对关缺口、更新能力清单）；query_text 只返回缺口的问题文本（不带任何记忆内容，防学习通道泄露）；promote 把语义候选晋升为正式事实。',
-    inputSchema: { type: 'object', properties: {
-      action: { type: 'string', enum: ['gap', 'queue', 'ingest', 'exam', 'query_text', 'promote'] },
-      question: { type: 'string', description: 'gap 的问题文本' },
-      source: { type: 'string', enum: ['failed_answer', 'corrected', 'new_entity', 'manual'], description: 'gap 来源' },
-      topic: { type: 'string' },
-      gap_id: { type: 'string' },
-      kind: { type: 'string', enum: ['fact', 'procedure', 'belief'], description: 'ingest 的沉淀类别' },
-      source_tier: { type: 'string', enum: ['owner', 'authoritative', 'community'], description: 'ingest 的来源分级' },
-      fact: { type: 'object', properties: { subject: { type: 'string' }, predicate: { type: 'string' }, object: { type: 'string' } } },
-      text: { type: 'string', description: 'ingest 的材料文本（procedure/belief 用）' },
-      stance: { type: 'string', enum: ['for', 'against', 'neutral'] },
-      passed: { type: 'boolean', description: 'exam 是否答对' },
-      note: { type: 'string' },
-      cand_id: { type: 'string', description: 'promote 的候选 id' },
-    }, required: ['action'] } },
-];
+// 配置跨进程生效（P1 #10 / A16）：面板改参写 config.yaml 后，本进程每 30 秒对
+// 一次 mtime，变了就热重载、不必等 MCP 重启。失败（文件被改坏）保留旧配置，
+// 报错只写 stderr——stdout 是 JSON-RPC 通道，一个字都不能多。
+if (typeof core.reloadConfigIfChanged === 'function') {
+  const cfgWatch = setInterval(() => {
+    try {
+      const r = core.reloadConfigIfChanged();
+      if (r && r.changed) console.error('[yishu-mcp] 配置已热重载（config.yaml 变更，A16）');
+      else if (r && r.error) console.error(`[yishu-mcp] 配置热重载失败，保留旧配置：${r.error}`);
+    } catch { /* 轮询失败不扰服务 */ }
+  }, 30000);
+  if (typeof cfgWatch.unref === 'function') cfgWatch.unref();
+}
 
-function callTool(name, a = {}) {
+const TOOLS = MEMORY_TOOLS;
+const callTool = createMemoryToolHandler(core, { dataDir: DATA_DIR });
+
+// ---- 写工具分级开关（P1 #11 / A34 评估落地） ----
+// A34 原案：MCP 通道 7 工具无鉴权（stdio 本地信任是 MCP 通行模型），钉住的
+// 是它与 A8 的组合面——外部客户端跑一次 drive tick 就能把意图送进交付
+// 队列。评估结论（本批定案）：
+// ① 组合面已由 A8 在交付口堵死（器官只收 disposition=auto_ok，tick 本身
+//    不再能把 awaiting_owner 意图送出门）；
+// ② 本地令牌不做：DSH 的 mcp-client 桥没有已验证的凭据注入路径，且令牌
+//    若明文存在同机配置里，对「能读数据目录的本地进程」不构成真实屏障——
+//    stdio 本地信任模型维持，等 MCP 出现远程传输形态时再议令牌；
+// ③ 落地只读/写分级开关：环境变量 YISHU_MCP_READONLY=1（或 true）时本面
+//    降为只读——写类调用一律拒绝并在 stderr 留痕，读类照常。缺省未设 =
+//    全量（与收口前行为零差异，DSH 桥生产用法不受影响）。
+// 写类判定按 (工具, action) 粒度（与 tools.js handler 的分发同口径）：
+// memory_write 全写；person 的 upsert/affinity、persona 的 signal、
+// consolidate 的 apply 与 light、drive 的 state 以外、learn 的 queue/
+// query_text 以外均为写；未知工具按写处理（fail-closed）。recall 的读取
+// 审计是 core 内部记账，不算对外写。
+const READONLY = ['1', 'true'].includes(String(process.env.YISHU_MCP_READONLY || '').toLowerCase());
+function isWriteCall(name, a = {}) {
   switch (name) {
-    case 'memory_write':
-      return core.writeEvent({ summary: a.summary, organ: a.organ, type: a.type, actors: a.actors, affect: a.affect,
-        project: a.project, event_at: a.event_at, timezone: a.timezone, fact: a.fact, context: a.context, hints: a.hints });
-    case 'memory_recall':
-      if (a.mode === 'briefing') return core.briefing({ at: a.at });
-      return { hits: core.recall(String(a.query || ''), { at: a.at, limit: a.limit }) };
-    case 'memory_person': {
-      if (a.action === 'get') return core.getPerson(a.person_id || a.name) || { error: '人物不存在' };
-      if (a.action === 'upsert') return core.upsertPerson({ person_id: a.person_id, name: a.name, tier: a.tier, relation: a.relation,
-        aliases: a.aliases, trait: a.trait, open_loop: a.open_loop, source_event_id: a.source_event_id });
-      if (a.action === 'affinity') return core.adjustAffinity(a.person_id || a.name, Number(a.delta), { reason: a.reason || '', source_event_id: a.source_event_id, mode: a.mode || 'adjust' });
-      return { error: `未知 action：${a.action}` };
-    }
-    case 'memory_persona': {
-      if (a.action === 'get') return { personality: core.getPersonality(), recent_changes: core.personaHistory(10) };
-      if (a.action === 'for_person') {
-        const facet = core.facetFor(a.person_id || '');
-        if (!facet.person_id) return { error: '人物不存在' };
-        return { facet, prompt: core.compilePersonaPrompt(a.person_id) };
-      }
-      if (a.action === 'signal') return core.addPersonaSignal({ source_type: a.source_type, source_ref: a.source_ref, trait: a.trait, direction: a.direction, strength: a.strength });
-      return { error: `未知 action：${a.action}` };
-    }
-    case 'memory_consolidate': {
-      if (Array.isArray(a.light)) return core.consolidateLight(a.light, { at: a.at });
-      if (a.apply) return core.consolidateApply(String(a.preview_id || ''), { at: a.at });
-      const p = core.consolidatePreview({ at: a.at });
-      return { preview_id: p.preview_id, events_considered: p.events_considered, held_review_count: p.held_review_count,
-        fact_drafts: p.fact_drafts, affinity_drafts: p.affinity_drafts, drift_drafts: p.drift_drafts };
-    }
-    case 'memory_drive': {
-      if (a.action === 'state') return core.driveView();
-      if (a.action === 'tick') return core.driveTick({ at: a.at });
-      if (a.action === 'add_loop') return core.addLoop({ text: a.text, person_id: a.person_id, source: 'manual' });
-      if (a.action === 'add_prospective') return core.addProspective({ content: a.content, trigger: a.trigger, category: a.category, person_id: a.person_id });
-      if (a.action === 'intention_done') return core.setIntentionStatus(a.intention_id, 'done');
-      if (a.action === 'intention_dismiss') return core.setIntentionStatus(a.intention_id, 'dismissed');
-      return { error: `未知 action：${a.action}` };
-    }
-    case 'memory_learn': {
-      if (a.action === 'gap') return core.recordGap({ question: a.question, source: a.source, topic: a.topic });
-      if (a.action === 'queue') return core.listLearning();
-      if (a.action === 'ingest') return core.ingestLearned({ kind: a.kind, source_tier: a.source_tier, fact: a.fact, text: a.text, topic: a.topic, stance: a.stance, gap_id: a.gap_id });
-      if (a.action === 'exam') return core.examResult({ gap_id: a.gap_id, passed: a.passed, note: a.note });
-      if (a.action === 'query_text') return core.learnQueryText(a.gap_id);
-      if (a.action === 'promote') return core.promoteCandidate(a.cand_id);
-      return { error: `未知 action：${a.action}` };
-    }
-    default:
-      throw new Error(`未知工具：${name}`);
+    case 'memory_write': return true;
+    case 'memory_recall': return false;
+    case 'memory_person': return a.action !== 'get';
+    case 'memory_persona': return a.action === 'signal';
+    case 'memory_consolidate': return Array.isArray(a.light) || !!a.apply;
+    case 'memory_drive': return a.action !== 'state';
+    case 'memory_learn': return !['queue', 'query_text'].includes(a.action);
+    default: return true;
   }
 }
+if (READONLY) console.error('[yishu-mcp] 只读模式（YISHU_MCP_READONLY）：写类工具调用将被拒绝（A34 分级开关）');
 
 function send(obj) { process.stdout.write(JSON.stringify(obj) + '\n'); }
 function reply(id, result) { send({ jsonrpc: '2.0', id, result }); }
@@ -161,7 +82,14 @@ rl.on('line', (line) => {
     } else if (method === 'ping') reply(id, {});
     else if (method === 'tools/list') reply(id, { tools: TOOLS });
     else if (method === 'tools/call') {
-      const result = callTool(params.name, params.arguments || {});
+      const args = params.arguments || {};
+      if (READONLY && isWriteCall(params.name, args)) {
+        console.error(`[yishu-mcp] 只读模式拒绝写类调用：${params.name} ${args.action || ''}`.trim());
+        const result = { error: `MCP 面处于只读模式（YISHU_MCP_READONLY），写类调用被拒绝：${params.name}${args.action ? `/${args.action}` : ''}。如需写入，请用全量模式启动本服务或走 DSH 原生工具面。` };
+        reply(id, { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], isError: true });
+        return;
+      }
+      const result = callTool(params.name, args);
       reply(id, { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], isError: !!(result && result.error) });
     } else replyError(id, -32601, `Method not found: ${method}`);
   } catch (err) {

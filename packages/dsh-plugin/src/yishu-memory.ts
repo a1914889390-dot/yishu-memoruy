@@ -1,14 +1,20 @@
 // 忆枢 · DeepSeek Harness（DSH）原生插件（Cordis）
 // 定位：薄桥。记忆本体在 @yishu/core（框架无关），本插件只做四件事：
-// 1) 把 core 的四项能力注册为工具（ctx.tools.register）
+// 1) 把 core 的七项记忆能力注册为工具（ctx.tools.register；工具定义与 handler
+//    单一来源在 core/src/tools.js，与独立 MCP 服务端共用同一份，P1 #12 收口）
+//    外加 QQ 器官的两件器官工具（qq_chats / qq_reply，只存在于本进程）
 // 2) 订阅会话事件，把对话轮次追加进情节流（特性检测，未知事件名静默无副作用）
 // 3) 会话侧经 ctx.systemPrompt 扩展点注入检索要点（缓存简报，探测多种形态）
-// 4) 尝试注册夜间 03:00 巩固（jobs.schedule → ctx 定时器 → 全局定时器，逐级降级）
+// 4) 夜间巩固不在本插件注册（批10 迁出至面板进程节拍，见 §4 注释）
 // 全部钩子均做特性检测 + try/catch 隔离：某个钩子在用户版本上不存在时，插件降级运行而不是崩溃。
 // DSH 仍是开发者预览（按 v0.2.x 文档编写）；钩子差异时对照控制台 [yishu] 日志调整。
 import type { Context, ToolDefinition} from '@deepseek-ai/cordis';
-import { appendFileSync, existsSync } from 'node:fs';
+import { appendFileSync, existsSync, renameSync, statSync } from 'node:fs';
 import { join as joinPath } from 'node:path';
+// 工具面单一来源（P1 #12 / A40 收口）：七个 memory_* 工具的定义与 handler 只
+// 在 core/src/tools.js 一处，MCP 服务端共用同一份。静态相对导入与 corePath 的
+// 既有相对几何一致（../../core/src/…），源码/构建/生产 bundle 三种布局同解。
+import { MEMORY_TOOLS, createMemoryToolHandler } from '../../core/src/tools.js';
 
 export const name = 'yishu-memory';
 export const inject = ['tools'];
@@ -19,7 +25,7 @@ configPath?: string; // config.yaml 路径；默认取环境变量 YISHU_CONFIG
 corePath?: string; // 记忆本体入口；默认相对本文件../../core/src/index.js
 registryPath?: string; // 器官注册表路径；默认取环境变量 YISHU_REGISTRY 或相对本文件../../../organs/registry.yaml
 injectBriefing?: boolean; // 是否经 systemPrompt 注入简报，默认 true
-nightlyPreview?: boolean; // 是否注册夜间巩固预览，默认 true
+nightlyPreview?: boolean; // 已无作用（批10：夜间触发面迁至面板进程节拍）；保留字段仅兼容旧配置
 panel?: boolean; // 是否启用 DSH 插件面板（只读观察窗），默认 true
 panelPort?: number; // 面板回退服务端口（宿主路由不可用时），默认 18768
 panelRoute?: string; // 面板宿主路由前缀，默认 /yishu
@@ -40,6 +46,9 @@ qqSilkDecodeScript?: string; // QQ 语音听：SILK_V3 解码脚本（node + sil
 qqNodeBin?: string; // QQ 语音工具脚本（silk 解码/标注/声纹）的真 node 路径；缺省自动解析（绝不用宿主 Electron 的 execPath 跑 .cjs）
 qqTagScript?: string; // QQ 听觉二期：声音事件标注脚本（node + sherpa-onnx AudioTagging）；缺省 <忆枢根>/tools/tagging/tag-cli.cjs
 qqSpeakerScript?: string; // QQ 听觉二期：声纹向量脚本（node + sherpa-onnx CAM++）；缺省 <忆枢根>/tools/speaker/speaker-cli.cjs
+qqTtsPython?: string; // QQ 语音说：旁路服务（GPT-SoVITS）的 python；缺省 <忆枢根>/tools/voice-lab/venv-gsv/Scripts/python.exe
+qqTtsSidecarScript?: string; // QQ 语音说：旁路服务脚本 tts-sidecar.py；缺省 <忆枢根>/tools/voice-lab/tts/tts-sidecar.py
+qqTtsPort?: number; // QQ 语音说：旁路服务端口；缺省 18771
 }
 
 interface CoreLike {
@@ -52,6 +61,7 @@ adjustAffinity: (id: string, d: number, o?: any) => any;
 consolidatePreview: (o?: any) => any;
 consolidateApply: (id: string, o?: any) => any;
 consolidateLight: (e: any[], o?: any) => any;
+reloadConfigIfChanged?: () => any; // 配置热重载轮询（P1 #10 / A16；旧版 core 无此方法时跳过）
 readRegistry?: (p?: any) => any; // 器官注册表读取（旧版 core 无此方法时跳过，行为与从前一致）
 compilePersonaPrompt?: (personId?: string) => any; // 人格编译出口（旧版 core 无此方法时跳过，注入内容与从前一致）
 }
@@ -61,8 +71,42 @@ const asText = (v: unknown): string => {
 try { return typeof v === 'string'? v: JSON.stringify(v, null, 2);} catch { return String(v);}
 };
 
+// ---------- 置信信号工具面转写（P1 #8b / N1；P1 #12 起单一来源） ----------
+// 转写实现（recallToolResult / PERSON_TIER_NOTE）已随 A40 收口迁入单一来源
+// core/src/tools.js（8b 时两面各一份镜像、「改口径两处同改」的纪律就此退休）。
+// 这里只做再导出，保住既有引用面（自测与本文件旧调用点）不破。
+export { PERSON_TIER_NOTE, recallToolResult } from '../../core/src/tools.js';
+
+// 宿主会话简报的事实行：与 QQ 器官 briefFactText（qq.ts）同一呈现口径——
+// fuzzy 事实在出处之前带「（记不太准）」后缀；tier 缺失按无后缀（旧行为）。
+export function hostFactLine(f: any): string {
+return `事实：${f.subject}｜${f.predicate}｜${f.object}${f.tier === 'fuzzy' ? '（记不太准）' : ''}（出处：${(f.sources || []).join(',') || f.fact_id}）`;
+}
+
+// 宿主简报的人物 ToM 尾句（P1 #11 / N6 简报消费）：core.briefing 的 people
+// 条目带 tom 摘要（各类最近条目，老 core 无此字段 → 空串、行为与接线前
+// 一致）。措辞纪律：整句挂在「你对他的推测」名下、逐项动词用「想要/知道/
+// 可能误会/以为你」——ToM 记的是推断不是事实，呈现层不许洗成准话；单项
+// 截 40 字防简报膨胀，无任何内容时整段缺席。
+export function hostTomClause(p: any): string {
+const tom = p?.tom;
+if (!tom) return '';
+const cut = (s: unknown): string => { const t = String(s || '').trim(); return t.length > 40 ? `${t.slice(0, 40)}…` : t; };
+const parts: string[] = [];
+const w = tom.wants?.[tom.wants.length - 1]; if (w && cut(w.text)) parts.push(`他想要「${cut(w.text)}」`);
+const k = tom.knows?.[tom.knows.length - 1]; if (k && cut(k.text)) parts.push(`他知道「${cut(k.text)}」`);
+const m = tom.misconceptions?.[tom.misconceptions.length - 1]; if (m && cut(m.text)) parts.push(`他可能误会「${cut(m.text)}」`);
+if (tom.believes_about_owner && cut(tom.believes_about_owner.text)) parts.push(`他以为你「${cut(tom.believes_about_owner.text)}」`);
+return parts.length ? `；你对他的推测（只是推测、未必属实）：${parts.join('；')}` : '';
+}
+
 let cachedBriefing = '';
 let lastSessionText = '';
+
+// 事件探针白名单（消失轮诊断片）：只记轮级事件，高频事件（step/*、
+// agent/inbox/spliced 等）不落盘——判读纯函数，apply 内的探针与自测共用。
+const PROBE_KEEP_TYPES = new Set(['turn/start', 'turn/end', 'user/message', 'assistant/message']);
+export function probeKeepsType(type: string): boolean { return PROBE_KEEP_TYPES.has(type); }
 
 export function apply(ctx: Context, config: YishuPluginConfig = {}): void {
 const log = (level: 'info' | 'warn' | 'error', msg: string): void => {
@@ -93,10 +137,27 @@ return null;
 }
 })();
 
+// ---------- 配置跨进程生效（P1 #10 / A16） ----------
+// 面板改参写 config.yaml 后，本进程每 30 秒对一次 mtime：变了就热重载（core 内
+// 换 cfg 对象，各消费点现读即通），不必等插件重启。重载失败（文件被改坏）时
+// core 保留旧配置并返回 error，这里打 warn 留痕——不静默、也不崩进程。
+coreReady.then((core) => {
+if (!core || typeof core.reloadConfigIfChanged !== 'function') return;
+const reloadCfg = core.reloadConfigIfChanged.bind(core);
+const t: any = setInterval(() => {
+try {
+const r = reloadCfg();
+if (r && r.changed) log('info', '配置已热重载（config.yaml 变更，A16）');
+else if (r && r.error) log('warn', `配置热重载失败，保留旧配置：${r.error}`);
+} catch { /* 轮询失败不扰主流程 */ }
+}, 30000);
+try { t?.unref?.(); } catch { /* 忽略 */ }
+}).catch(() => { /* coreReady 本身不抛错，此处仅防御 */ });
+
 function refreshBriefing(core: CoreLike | null): void {
 if (!core) return;
 try {
-const b: any = core.briefing({});
+const b: any = core.briefing({ domains: ['life', 'world', 'self'] }); // grind23：宿主会话简报恒用默认领域组——财经只经 QQ 话题门进聊天语境，不从这条通道漏
 const lines: string[] = [''];
 // 人格指令：core 提供 compilePersonaPrompt 时把全局人格编译文本拼进注入（特性检测，旧版 core 跳过）
 try {
@@ -106,8 +167,16 @@ if (typeof pp === 'string' && pp.trim()) lines.push(`人格：${pp.trim()}`);
 }
 } catch { /* 人格拼接口失败不影响简报注入 */}
 for (const p of b.projects || []) lines.push(`项目 ${p.name}：${p.status || '进行中'}${(p.blockers || []).length? `；卡点：${p.blockers.join('；')}`: ''}（出处：${(p.sources || []).join(',')}）`);
-for (const p of (b.people || []).slice(0, 5)) lines.push(`人物 ${p.name}：好感度 ${p.affinity}，最近互动 ${p.last_interaction_at || '无'}${p.recent? `，近况：${p.recent.summary}`: ''}`);
-for (const f of (b.facts || []).slice(0, 5)) lines.push(`事实：${f.subject}｜${f.predicate}｜${f.object}（出处：${(f.sources || []).join(',') || f.fact_id}）`);
+for (const p of (b.people || []).slice(0, 5)) lines.push(`人物 ${p.name}：好感度 ${p.affinity}，最近互动 ${p.last_interaction_at || '无'}${p.recent? `，近况：${p.recent.summary}`: ''}${hostTomClause(p)}`);
+for (const f of (b.facts || []).slice(0, 5)) lines.push(hostFactLine(f)); // 置信呈现（P1 #8b）：fuzzy 事实带「（记不太准）」后缀，与 QQ 器官同口径
+// 前瞻段（P1 #9d / grind43）：宿主会话侧也知道她有什么待赴的事；core.briefing 无 armed 时整段缺席，这里自然无行。QQ 器官有自抄缓存，不走这条。
+const prosSeg: any = (b as any).prospective;
+if (prosSeg && prosSeg.total_armed) {
+const gname: Record<string, string> = { standing: '长期约定', time: '约定', event: '待触发·事件', person: '待触发·人物', topic: '待触发·话题' };
+for (const g of ['standing', 'time', 'event', 'person', 'topic']) {
+for (const it of prosSeg[g] || []) lines.push(`待赴事项（${gname[g] || g}）：${it.content}${it.trigger?.at? `（时间：${String(it.trigger.at).slice(0, 16).replace('T', ' ')}）`: ''}`);
+}
+}
 cachedBriefing = lines.length > 1? lines.join('\n'): '';
 } catch (e) {
 log('warn', `简报刷新失败：${errMsg(e)}`);
@@ -129,28 +198,28 @@ try { return asText(await fn(q));} catch (e) { return JSON.stringify({ error: er
 };
 
 // ---------- 1) 工具注册 ----------
+// 记忆七工具：定义与 handler 全部来自单一来源（core/src/tools.js），本面只做
+// 两件本地事——把 DSH 的 ToolDefinition 形态拼出来（parameters 与 inputSchema
+// 同给全量 schema：收口前 parameters 只剩残缺子集，若宿主按 parameters 校验
+// 入参，模型连 fact/affect 都传不进来，这正是 A40 缩水面的一部分），以及注入
+// 面级身份缺省（origin 'self'、context 'dsh-tool'，与收口前原生面落账口径
+// 一致）。handler 按 core 实例缓存（WeakMap），execute 仍走 withCore 的未就绪
+// 降级口径。据此本面与 MCP 面的工具清单/参数/描述逐项 diff 为零（自测组 62）。
+const memoryHandlerByCore = new WeakMap<object, (name: string, args?: any) => any>();
+const memoryToolCall = (core: CoreLike, name: string, a: any): any => {
+let h = memoryHandlerByCore.get(core as any);
+if (!h) {
+h = createMemoryToolHandler(core as any, { dataDir: config.dataDir || process.env.YISHU_DATA_DIR || 'data', defaultOrigin: 'self', defaultContext: 'dsh-tool' });
+memoryHandlerByCore.set(core as any, h);
+}
+return h(name, a || {});
+};
+const memoryToolDefs: ToolDefinition[] = MEMORY_TOOLS.map((t) => ({
+name: t.name, description: t.description, inputSchema: t.inputSchema, parameters: t.inputSchema,
+execute: (a: any) => withCore((c) => memoryToolCall(c, t.name, a)),
+}));
 const toolDefs: ToolDefinition[] = [
-{ name: 'memory_write', description: '写入一条情节事件（先过秘密扫描与门控打分；绝密拒绝落盘只记指针）',
-inputSchema: { type: 'object', properties: { summary: { type: 'string'}, organ: { type: 'string'}, actors: { type: 'array', items: { type: 'string'}}, project: { type: 'string'}, event_at: { type: 'string'}, hints: { type: 'object'}}, required: ['summary']},
-parameters: { type: 'object', properties: { summary: { type: 'string'}}, required: ['summary']},
-execute: (a: any) => withCore((c) => c.writeEvent({ summary: a?.summary, organ: a?.organ || 'hand', type: 'perception', actors: a?.actors, project: a?.project, event_at: a?.event_at, hints: a?.hints, context: 'dsh-tool'}))},
-{ name: 'memory_recall', description: '检索长期记忆（关键词×时间衰减；mode=briefing 返回项目/人物/事实组装，均带出处）',
-inputSchema: { type: 'object', properties: { query: { type: 'string'}, mode: { type: 'string'}, limit: { type: 'number'}}},
-parameters: { type: 'object', properties: { query: { type: 'string'}}},
-execute: (a: any) => withCore((c) => (a?.mode === 'briefing'? c.briefing({}): { hits: c.recall(String(a?.query || ''), { limit: a?.limit})}))},
-{ name: 'memory_person', description: '人物页与好感度（get/upsert/affinity；affinity 自动过封顶）',
-inputSchema: { type: 'object', properties: { action: { type: 'string'}, person_id: { type: 'string'}, name: { type: 'string'}, tier: { type: 'string'}, delta: { type: 'number'}, reason: { type: 'string'}}, required: ['action']},
-parameters: { type: 'object', properties: { action: { type: 'string'}}, required: ['action']},
-execute: (a: any) => withCore((c) => {
-if (a?.action === 'get') return c.getPerson(a?.person_id || a?.name) || { error: '人物不存在'};
-if (a?.action === 'upsert') return c.upsertPerson({ person_id: a?.person_id, name: a?.name, tier: a?.tier});
-if (a?.action === 'affinity') return c.adjustAffinity(a?.person_id || a?.name, Number(a?.delta), { reason: a?.reason || '', mode: 'adjust'});
-return { error: `未知 action：${a?.action}`};
-})},
-{ name: 'memory_consolidate', description: '触发巩固：默认生成预览（不落盘）；apply=true 且给 preview_id 才落盘',
-inputSchema: { type: 'object', properties: { apply: { type: 'boolean'}, preview_id: { type: 'string'}}},
-parameters: { type: 'object', properties: {}},
-execute: (a: any) => withCore((c) => (a?.apply? c.consolidateApply(String(a?.preview_id || ''), {}): c.consolidatePreview({})))},
+...memoryToolDefs,
 { name: 'qq_chats', description: 'QQ 收件箱：宿主会话不可用时排队的 QQ 聊天（按会话分组，含待处理消息）',
 inputSchema: { type: 'object', properties: {}},
 parameters: { type: 'object', properties: {}},
@@ -213,14 +282,22 @@ for (const c of cands) if (c && c.trim().length >= 2) return c.trim();
 return null;
 };
 const seenEventKeys = new Set<string>();
-let probeCount = 0;
+// 事件探针（消失轮诊断片，2026-11-15 改长效）：原实现是 2026-11-06 活测期的
+// 一次性诊断——进程生命周期内只写前 50 条，且每种事件都计数（step/*、
+// agent/inbox/spliced 等每轮数十条），额度在 2026-11-15 10:44:02 用尽后整日
+// 静默，15:28 消失轮因此无一手日志。改长效：只记轮级事件（turn/start、
+// turn/end、user/message、assistant/message——「成轮→生成→收尾」的骨架跳），
+// 高频事件不落盘；文件 ≥1MB 时轮转一份 .1 旧档，不无限涨。
+const PROBE_MAX_BYTES = 1024 * 1024;
 let probeDataDir = 'data';
 probeDataDir = config.dataDir || process.env.YISHU_DATA_DIR || 'data';
 const probeEvent = (event: any, extra: string): void => {
-if (probeCount >= 50) return;
-probeCount++;
+const type = String(event?.type || '');
+if (!probeKeepsType(type)) return;
 try {
-appendFileSync(joinPath(probeDataDir, 'event-probe.log'), `${new Date().toISOString()} ${String(event?.type)} keys=${Object.keys(event?.data || {}).join(',')} ${extra}\n`);
+const file = joinPath(probeDataDir, 'event-probe.log');
+try { const st = statSync(file); if (st && st.size >= PROBE_MAX_BYTES) renameSync(file, `${file}.1`); } catch { /* 文件不在/轮转失败照常追加 */ }
+appendFileSync(file, `${new Date().toISOString()} ${type} keys=${Object.keys(event?.data || {}).join(',')} ${extra}\n`);
 } catch { /* 探针失败绝不影响宿主 */ }
 };
 const onSessionEvent = (a: any, b?: any): void => {
@@ -251,7 +328,7 @@ if (seenEventKeys.size > 500) seenEventKeys.clear();
 lastSessionText = text;
 void coreReady.then((core) => {
 if (!core) return;
-try { core.writeEvent({ summary: text, organ: 'ear', type: 'perception', context: 'dsh-session'}); refreshBriefing(core);}
+try { core.writeEvent({ summary: text, organ: 'ear', type: 'perception', context: 'dsh-session', origin: 'utterance'}); refreshBriefing(core);}
 catch (e) { log('warn', `会话事件落盘失败：${errMsg(e)}`);}
 });
 } catch { /* 事件处理绝不反噬宿主 */ }
@@ -285,32 +362,13 @@ try { (ctx as any).on(String(evName), onSessionEvent);} catch { /* 未知事件�
 } catch (e) { log('warn', `器官注册表读取失败（忽略）：${errMsg(e)}`);}
 });
 
-// ---------- 4) 夜间巩固预览（03:00，只生成预览不自动落盘） ----------
-if (config.nightlyPreview!== false) {
-const runNightly = (): void => {
-void coreReady.then((core) => {
-if (!core) return;
-try { const p: any = core.consolidatePreview({}); log('info', `夜间巩固预览已生成：${p?.preview_id || '?'}`);}
-catch (e) { log('warn', `夜间巩固预览失败：${errMsg(e)}`);}
-});
-};
-let scheduled = '';
-try {
-const jobs: any = (ctx as any)?.jobs;
-if (jobs && typeof jobs.schedule === 'function') { jobs.schedule('0 3 * * *', runNightly); scheduled = 'jobs.schedule';}
-} catch { /* 降级到定时器 */}
-if (!scheduled) {
-try {
-const setT: any = typeof (ctx as any)?.setTimeout === 'function'? (ctx as any).setTimeout.bind(ctx): setTimeout;
-const setI: any = typeof (ctx as any)?.setInterval === 'function'? (ctx as any).setInterval.bind(ctx): setInterval;
-const next = new Date(); next.setHours(3, 0, 0, 0);
-if (next.getTime() <= Date.now()) next.setDate(next.getDate() + 1);
-setT(() => { runNightly(); setI(runNightly, 24 * 3600 * 1000);}, next.getTime() - Date.now());
-scheduled = 'timer';
-} catch (e) { log('warn', `夜间巩固注册失败：${errMsg(e)}`);}
-}
-log(scheduled? 'info': 'warn', scheduled? `夜间巩固预览已注册（${scheduled}，每日 03:00）`: '夜间巩固未能注册，可用宿主 cron 调 core CLI 替代');
-}
+// ---------- 4) 夜间巩固触发面（批10 / A39 迁出，本插件不再注册） ----------
+// 原实现在此以宿主 jobs.schedule → ctx 定时器逐级降级注册 03:00 预览生成：
+// 生产三夜零触发——两条路都与宿主插件上下文同生死，日志又走宿主内部通道、
+// 文件侧无留痕不可外验（诊断见 BATCH10-A39-REPORT）。触发面已迁到面板独立
+// 进程（18765，不随 DSH 重启、守护巡检保活）的分钟节拍 + 过点追赶，统一走
+// core.nightlyConsolidate（mode/schedule 每次现读 config、mode=auto 同 run
+// 落盘）。本插件不注册任何夜间定时器，避免双触发面。
 
 // ---------- 5.0) 面板 QQ 页钩子（器官就绪前返回未就绪状态；就绪后直通器官的同一份存储） ----------
 const qqHooks = config.qqEnabled === false? undefined: {
@@ -318,6 +376,8 @@ status: (): any => (qqRef.organ? qqRef.organ.status(): { ready: false, enabled: 
 bot: { uin: '', nickname: ''}, ownerUin: (config.qqOwnerUin && config.qqOwnerUin!== 'FILL_ME')? config.qqOwnerUin: '',
 dryRun: config.qqDryRun!== false, proactiveDryRun: config.qqProactiveDryRun!== false, groupPolicy: config.qqGroupPolicy || 'mention-only',
 whitelist: { ownerUin: '', users: [], groups: []}, ignored: { count: 0, distinct: 0, lastUin: '', lastAt: '', attempts: []},
+people: { lastChatAtByPerson: {}},
+life: { sources: [] },
 params: null, paramDefs: [], proactive: null, qzone: null, avatar: null, media: null, stickers: null, vision: null, voice: null, dryRunDrafts: [], recentIngested: [], inbox: []}),
 setDryRun: (v: boolean): any => (qqRef.organ? qqRef.organ.setDryRun(v): { ok: false, error: 'QQ 器官未就绪'}),
 setProactiveDryRun: (v: boolean): any => (qqRef.organ? qqRef.organ.setProactiveDryRun(v): { ok: false, error: 'QQ 器官未就绪'}),
@@ -325,6 +385,9 @@ whitelistAdd: (kind: string, id: string): any => (qqRef.organ? (kind === 'group'
 whitelistRemove: (kind: string, id: string): any => (qqRef.organ? (kind === 'group'? qqRef.organ.whitelist.removeGroup(id): qqRef.organ.whitelist.removeUser(id)): { ok: false, error: 'QQ 器官未就绪'}),
 promoteIgnored: (kind: string, id: string): any => (qqRef.organ? qqRef.organ.whitelist.promote(kind === 'group'? 'group': 'user', id): { ok: false, error: 'QQ 器官未就绪'}),
 setParams: (p: any): any => (qqRef.organ? { ok: true, params: qqRef.organ.params.set(p || {})}: { ok: false, error: 'QQ 器官未就绪'}),
+museSend: (text: string, clientMsgId?: string): any => (qqRef.organ? qqRef.organ.musePost(text, clientMsgId): { ok: false, error: 'QQ 器官未就绪'}),
+museRead: (cursor?: number, ack?: number): any => (qqRef.organ? qqRef.organ.museRead(cursor, ack): { ok: false, error: 'QQ 器官未就绪'}),
+exprTestRender: (card: any): Promise<any> => (qqRef.organ? qqRef.organ.exprTestRender(card): Promise.resolve({ ok: false, error: 'QQ 器官未就绪'})),
 };
 
 // ---------- 5) DSH 插件面板（只读观察窗；参考 Aurabot 双半结构 + dsh-qq 双通道） ----------
@@ -363,7 +426,8 @@ proactiveDryRun: config.qqProactiveDryRun, groupPolicy: config.qqGroupPolicy, wo
 agentPreset: config.qqAgentPreset, visionMode: config.qqVisionMode,
 whisperBin: config.qqWhisperBin, whisperModel: config.qqWhisperModel, ffmpegBin: config.qqFfmpegBin,
 silkDecodeScript: config.qqSilkDecodeScript,
-tagScript: config.qqTagScript, speakerScript: config.qqSpeakerScript, nodeBin: config.qqNodeBin }});
+tagScript: config.qqTagScript, speakerScript: config.qqSpeakerScript, nodeBin: config.qqNodeBin,
+ttsPython: config.qqTtsPython, ttsSidecarScript: config.qqTtsSidecarScript, ttsPort: config.qqTtsPort }});
 } catch (e) { log('warn', `QQ 器官启动失败（忽略，其余能力不受影响）：${errMsg(e)}`);}
 });
 }

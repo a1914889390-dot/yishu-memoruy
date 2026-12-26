@@ -169,7 +169,13 @@ export function computeSettle(core, opts = {}) {
 }
 
 // 结算落盘：写 personality.jsonl 变更流水 + 更新 personality.json + 清掉已结算信号。
+// 批4 / A1：读 personality + 改 + 写 + 信号表重写整段锁内串行，防两进程同结算
+// 一批信号（信号会被双消费）或与主人微调互相覆盖。
 export function applySettle(core, settle, opts = {}) {
+  return core.store.withLock(() => applySettleLocked(core, settle, opts));
+}
+
+function applySettleLocked(core, settle, opts = {}) {
   const store = core.store;
   if (!settle || settle.frozen) return { applied: false, frozen: true, changes: [] };
   const now = opts.at ? toDate(opts.at) : core._now();
@@ -264,7 +270,12 @@ export function compilePersonaPrompt(core, personId) {
 }
 
 // ---------- 主人控制：手动微调（current 与 baseline 一起定版，写流水 + 审计）；锁定区拒绝 ----------
+// 批4 / A1：读-改-写锁内串行（与 applySettle 同账同锁）。
 export function adjustTrait(core, key, value) {
+  return core.store.withLock(() => adjustTraitLocked(core, key, value));
+}
+
+function adjustTraitLocked(core, key, value) {
   if (key === 'locked' || String(key).startsWith('locked')) return updateLocked(core, { [String(key)]: value });
   if (!EVOLVABLE_KEYS.includes(key)) return { error: `未知或不可调的人格键：${key}（口头禅请直接编辑 personality.json 的 style.current.catchphrases）` };
   const v = Number(value);
@@ -290,7 +301,12 @@ export function updateLocked(core, patch) {
 }
 
 // 回滚：用 personality.jsonl 的旧值链重建某时刻的特质状态（current 与 baseline 一并恢复）。
+// 批4 / A1：读流水重建 + 写回锁内串行。
 export function restoreTo(core, timestamp) {
+  return core.store.withLock(() => restoreToLocked(core, timestamp));
+}
+
+function restoreToLocked(core, timestamp) {
   const ts = toDate(timestamp);
   if (Number.isNaN(ts.getTime())) return { error: `时间不合法：${timestamp}` };
   const store = core.store;

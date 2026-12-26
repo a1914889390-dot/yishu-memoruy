@@ -13,7 +13,7 @@ decay:
 
 consolidation:
   schedule: "0 3 * * *"        # 每日 03:00 深巩固
-  mode: preview                # preview（先预览后落盘）/ auto（一期默认 preview）
+  mode: auto                   # preview（先预览后落盘）/ auto（一期默认 preview）；批10/A39 起生产常态 auto（面板节拍触发）
   trigger_mode: dual           # dual 双触发 / nightly_only 纯夜间（v1.2 新增默认）
   pressure_threshold: 0.90     # 压力触发阈值（v1.2 新增默认，0.80-0.95）
   pressure_rearm_below: 0.70   # 回差再布防线（v1.2 新增默认，须低于阈值至少 10 个百分点）
